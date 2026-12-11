@@ -16,9 +16,11 @@ from app.rules.assess import assess
 from app.rules.series import BatchData, CheckData
 from app.rules.text import TankBrief, chip_for, summary_for, title_for
 from app.seed import run_seed
-from app.services.run_import import parse_count, read_result, run_field_for
+from app.services.run_import import crash_day_in, parse_count, read_result, run_field_for
+from tests.xlsx import workbook
 
 EXAMPLE = config.FIXTURES_DIR / "runs" / "example_past_season.csv"
+MESSY = config.FIXTURES_DIR / "runs" / "example_runs_dayfirst_semicolon.csv"
 
 
 @pytest.fixture()
@@ -54,6 +56,7 @@ def _factor(result: dict, key: str) -> dict:
     ("Outcome", "result"), ("Result", "result"), ("Status", "result"),
     ("Crash day", "crash_day"), ("Day crashed", "crash_day"), ("Algae", "algae"), ("Feed", "algae"),
     ("Notes", "note"), ("Avg temp (C)", None), ("Min pH", None), ("Spawn count", None),
+    ("Spawn", "spawn_date"), ("Fert date", "spawn_date"), ("Fertilized", "spawn_date"),
 ])
 def test_header_variants(header, expected):
     assert run_field_for(header) == expected
@@ -64,13 +67,31 @@ def test_header_variants(header, expected):
     ("poor", "poor", None), ("slow", "poor", None), ("Poor - slow growth", "poor", None), ("low set", "poor", None),
     ("crash", "crashed", "crashed"), ("Crashed d9", "crashed", "crashed"), ("dumped", "crashed", "discarded"),
     ("discarded", "crashed", "discarded"), ("failed", "crashed", None), ("crahsed", "crashed", "crashed"),
+    ("D/C", "crashed", "discarded"), ("dumped day 9", "crashed", "discarded"), ("crash d7", "crashed", "crashed"),
+    ("set ok", "good", "moved_to_setting"), ("poor set", "poor", None), ("good", "good", None), ("fine", "good", None),
+    ("dead", "crashed", "crashed"), ("All dead", "crashed", "crashed"),
 ])
 def test_outcome_words(word, result, outcome):
     read = read_result(word)
     assert read is not None and read[:2] == (result, outcome)
 
 
+@pytest.mark.parametrize(("text", "count"), [
+    ("12M", 12_000_000), ("12 mil", 12_000_000), ("12 million", 12_000_000), ("1.2e7", 12_000_000),
+    ("12,000,000", 12_000_000), ("12.000.000", 12_000_000), ("12MM", 12_000_000), ("850k", 850_000),
+    ("~1.2M", 1_200_000), ("1,200", 1_200), ("n/a", None),
+])
+def test_counts_as_sheets_write_them(text, count):
+    assert parse_count(text) == count
+
+
+def test_crash_day_in_an_outcome():
+    assert [crash_day_in(t) for t in ("dumped day 9", "crash d7", "crashed D12", "died 5 days in", "crashed", "D/C")] == [
+        9, 7, 12, 5, None, None]
+
+
 def test_unreadable_outcome_and_counts():
+    assert read_result("not good") is None and read_result("no set") is None
     assert read_result("see notebook") is None
     assert parse_count("1,200,000") == 1_200_000 and parse_count("1.5M") == 1_500_000 and parse_count("900k") == 900_000
     assert parse_count("—") is None
@@ -163,6 +184,64 @@ def test_rows_it_cant_read_say_why(client):
     assert body["rows_ready"] == 1
     assert _upload(client, "preview", b"Tank,Outcome\nT-01,good\n").status_code == 422
     assert _upload(client, "preview", b"Tank,Spawned\nT-01,3/2/2026\n").status_code == 422
+
+
+def test_a_messy_european_run_sheet(client):
+    """Titles over the header, semicolons, day-first dates, a Fert date column, and outcomes and counts typed by hand."""
+    body = _upload(client, "preview", MESSY.read_bytes()).json()
+    assert body["source"]["delimiter"] == "semicolons" and body["source"]["header_rows"] == [4]
+    assert (body["date_order"], body["date_order_how"]) == ("dmy", "detected")
+    assert body["notes"] == ["Rows 2 to 3, above the header, were read as a title or notes and not imported."]
+    assert {c["header"]: c["field"] for c in body["columns"]}["Fert date"] == "spawn_date"
+    rows = {r["code"]: r for r in body["rows"]}
+    assert [(code, r["result"], r["outcome"], r["crash_day"]) for code, r in rows.items()] == [
+        ("B01", "good", None, None), ("B02", "crashed", "discarded", None), ("B03", "crashed", "discarded", 9),
+        ("B04", "crashed", "crashed", 7), ("B05", "good", "moved_to_setting", None), ("B06", "poor", None, None),
+        ("B07", "crashed", "crashed", None), ("B08", "good", None, None),
+    ]
+    assert rows["B01"]["spawn_date"] == "2026-03-13" and rows["B07"]["spawn_date"] == "2026-05-03"
+    assert rows["B08"]["spawn_date"] == "2026-05-11"  # "May 11", the year from the "2026 season" title
+    assert rows["B03"]["end_date"] == "2026-04-11"  # nine days after spawning
+    assert [rows[c]["stocked"] for c in ("B01", "B02", "B03", "B04", "B05", "B06")] == [
+        12_000_000, 12_000_000, 12_000_000, 12_000_000, 11_000_000, None]
+    assert [rows[c]["set_count"] for c in ("B01", "B05", "B06")] == [1_200_000, 2_400_000, 300_000]
+    assert rows["B03"]["extra"] == {"min_ph": 7.6}
+    problems = {(p["row"], p["column"]): p for p in body["problems"]}
+    assert problems[(7, "Min pH")]["message"] == "'<7,6' was saved as 7.6, the limit it gave; the real value was lower."
+    assert problems[(10, "Stocked")] == {"row": 10, "column": "Stocked", "kind": "left_out",
+                                         "message": "'lots' isn't a number, so it was kept in the note."}
+    assert problems[(13, "Outcome")]["kind"] == "skipped" and body["rows_skipped"] == 1
+
+    _upload(client, "import", MESSY.read_bytes())
+    runs = {b.code: b for b in _imported()}
+    assert runs["B06"].note == "As written on the sheet: Stocked: lots; Min pH: 8,0*."
+    assert runs["B04"].note == "smelled off" and runs["B03"].note == "As written on the sheet: Min pH: <7,6."
+    assert runs["B03"].closed_on == date(2026, 4, 11) and runs["B05"].stocked == 11_000_000
+
+
+def test_a_second_column_for_the_same_field_is_kept_not_dropped(client):
+    sheet = b"Run,Tank,Spawned,Outcome,Outcome (lab)\nA1,T-01,3/2/2026,good,vibrio high\n"
+    body = _upload(client, "preview", sheet).json()
+    column = next(c for c in body["columns"] if c["header"] == "Outcome (lab)")
+    assert column["note"] == "A second Outcome column, so it was kept as outcome_lab (text)."
+    assert body["rows"][0]["extra"] == {"outcome_lab": "vibrio high"}
+
+
+def test_a_run_sheet_in_an_excel_workbook(client):
+    data = workbook({"Season 2026": [
+        ["Run", "Tank", "Spawn", "Stocked", "Outcome", "Set"],
+        ["R1", "T-01", date(2026, 3, 4), 12000000, "set ok", 300000],
+        ["R2", "T-02", date(2026, 3, 11), "1.2e7", "crash d7", None],
+    ]})
+    upload = {"file": ("season.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
+    body = client.post("/api/runs/preview", files=upload).json()
+    assert body["source"]["kind"] == "xlsx" and body["source"]["sheet"] == "Season 2026"
+    assert body["date_order_how"] == "not_needed"  # Excel's own dates need no reading order
+    assert [(r["code"], r["spawn_date"], r["stocked"], r["result"], r["crash_day"]) for r in body["rows"]] == [
+        ("R1", "2026-03-04", 12_000_000, "good", None), ("R2", "2026-03-11", 12_000_000, "crashed", 7)]
+    assert client.post("/api/runs/import", files=upload, data={"date_order": "dmy"}).json()["rows_saved"] == 2
+    old = client.post("/api/runs/preview", files={"file": ("season.xls", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "x")})
+    assert old.status_code == 422 and ".xlsx or CSV" in old.json()["detail"]
 
 
 # ---------------------------------------------------------------- the comparison

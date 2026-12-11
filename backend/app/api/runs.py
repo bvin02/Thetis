@@ -32,20 +32,22 @@ def compare_runs(session: Session = Depends(get_session)) -> dict:
 
 
 @router.post("/preview")
-def preview_sheet(file: UploadFile = File(...), create_tanks: bool = Form(default=True),
-                  session: Session = Depends(get_session)) -> dict:
+def preview_sheet(file: UploadFile = File(...), create_tanks: bool = Form(default=True), sheet: str | None = Form(default=None),
+                  date_order: str | None = Form(default=None), session: Session = Depends(get_session)) -> dict:
     try:
-        return run_import.preview(session, _read(file), create_tanks=create_tanks)
+        return run_import.preview(session, _read(file), create_tanks=create_tanks, filename=file.filename,
+                                  sheet=sheet or None, date_order=date_order or None)
     except run_import.RunSheetError as error:
         raise HTTPException(422, str(error)) from None
 
 
 @router.post("/import")
-def import_sheet(file: UploadFile = File(...), create_tanks: bool = Form(default=True),
-                 session: Session = Depends(get_session)) -> dict:
+def import_sheet(file: UploadFile = File(...), create_tanks: bool = Form(default=True), sheet: str | None = Form(default=None),
+                 date_order: str | None = Form(default=None), session: Session = Depends(get_session)) -> dict:
     """Reads the file again rather than trusting a preview held somewhere: what's saved is what this file says."""
     try:
-        return run_import.commit(session, _read(file), file.filename, create_tanks=create_tanks)
+        return run_import.commit(session, _read(file), file.filename, create_tanks=create_tanks, sheet=sheet or None,
+                                 date_order=date_order or None)
     except run_import.RunSheetError as error:
         raise HTTPException(422, str(error)) from None
 
