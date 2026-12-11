@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.convertors import PathConvertor, register_url_convertor
 
 from app import config, db
-from app.api import advisor, checks, claude, decisions, floor, photos, tanks
+from app.api import advisor, checks, claude, decisions, floor, photos, session, tanks
 from app.services.uploads import clean_old_uploads
 
 
@@ -22,6 +22,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Thetis", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan)
+app.add_middleware(session.AccessGate)
 
 health = APIRouter(prefix="/api")
 
@@ -32,6 +33,7 @@ def get_health() -> dict:
 
 
 app.include_router(health)
+app.include_router(session.router)
 app.include_router(floor.router)
 app.include_router(advisor.router)
 app.include_router(tanks.router)

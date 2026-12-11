@@ -1,8 +1,8 @@
 """Run Thetis as one process: the API and the built frontend on one port (`python -m app.serve`).
 
-One worker on purpose: SQLite and the Claude daily cap live in this process.
+One worker on purpose: SQLite, the Claude daily cap and the sign-in limits all live in this process.
 Behind a proxy that terminates https, set FORWARDED_ALLOW_IPS to the proxy's address (uvicorn reads it)
-so the app sees the client's address and https.
+so the session cookie is marked Secure.
 """
 from __future__ import annotations
 

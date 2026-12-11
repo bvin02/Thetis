@@ -1,6 +1,7 @@
 """Configuration: paths, env vars and every threshold or parameter the app uses.
 
-Nothing in here reads or holds ANTHROPIC_API_KEY: only services/claude.py does.
+Nothing in here reads or holds ANTHROPIC_API_KEY or THETIS_ACCESS_CODE: only services/claude.py and
+services/access.py do.
 """
 from __future__ import annotations
 
@@ -57,6 +58,14 @@ def server_port() -> int:
     """THETIS_PORT, else PORT (which Render and Railway set), else 8000."""
     return env_int("THETIS_PORT", env_int("PORT", 8000))
 
+
+# Pilot access gate (services/access.py). The access code itself is not here on purpose.
+SESSION_COOKIE = "thetis_session"
+SESSION_MAX_AGE_S = 30 * 24 * 3600
+SIGN_IN_WINDOW_S = 15 * 60
+SIGN_IN_MAX_FAILURES = 5  # wrong codes from one address within the window
+SIGN_IN_MAX_FAILURES_ALL = 50  # from every address together, since a forwarded address can be made up
+SIGN_IN_CODE_MAX_CHARS = 200
 
 UPLOAD_MAX_AGE_H = 24
 UPLOAD_MAX_BYTES = 40 * 1024 * 1024
