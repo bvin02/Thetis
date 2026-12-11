@@ -474,6 +474,33 @@ def test_floor_on_an_empty_database_does_not_crash():
         assert test_client.get("/api/photos/tree").json() == {"rooms": []}
 
 
+def test_a_pilot_with_no_example_data_gets_empty_answers_not_errors():
+    db.init_db()
+    db.drop_hatchery_tables()
+    db.init_db()
+    with TestClient(app) as test_client:
+        assert test_client.get("/api/tanks").json() == {"tanks": []}
+        advisor = test_client.get("/api/advisor")
+        assert advisor.status_code == 200, advisor.text
+        page = advisor.json()
+        assert page["seeded"] is False and page["risks"] == [] and page["opportunities"] == []
+        assert page["headline"] == "Nothing to act on right now" and page["forecast"]["rows"] == []
+        assert test_client.get("/api/decisions", params={"status": "pending"}).json()["groups"] == []
+        assert test_client.get("/api/claude/status").status_code == 200
+        settings = test_client.get("/api/settings").json()
+        assert settings["show_doses"] is False and settings["microscope_presets"] == []
+        assert test_client.get("/api/tanks/T-01").status_code == 404
+        assert test_client.get("/api/checks/1").status_code == 404
+        # A photo can still be tried out; saving it needs a tank
+        with DEMO_PHOTO.open("rb") as handle:
+            analysis = test_client.post("/api/analyze", files={"file": ("t03-today.jpg", handle, "image/jpeg")})
+        assert analysis.status_code == 200, analysis.text
+        unsaved = test_client.post("/api/checks", json=_save_payload(analysis.json(), {}))
+        assert unsaved.status_code == 422 and unsaved.json()["detail"] == "No tank called T-03."
+        refused = test_client.patch("/api/settings", json={"show_doses": True})
+        assert refused.status_code == 422 and refused.json()["detail"] == "No hatchery set up yet."
+
+
 def test_analyze_returns_the_fields_the_spec_names(client):
     body = _analyze(client)
     for key in ("token", "width", "height", "um_per_px", "calibration", "photo_volume_ml", "detections", "summary"):

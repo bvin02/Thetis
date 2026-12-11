@@ -107,6 +107,16 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
   )
 }
 
+/** A hatchery with nothing set up yet, as a pilot starts: no example data unless someone loads it. */
+export function NoTanksState() {
+  return (
+    <EmptyState title="No tanks set up yet">
+      Your hatchery's tanks appear here once they're added. To explore with example data instead, stop the servers and
+      run <span className="mono">npm run seed</span>.
+    </EmptyState>
+  )
+}
+
 /** Text with its tank ids kept whole: "T-07" never breaks across two lines at the hyphen. */
 export function KeepIds({ text }: { text: string }) {
   return <>{text.split(/(\b[A-Z]-\d{2}\b)/g).map((part, index) => (index % 2 ? <span key={index} className="whitespace-nowrap">{part}</span> : part))}</>
