@@ -44,8 +44,8 @@ from gen_slides import DEFAULT_SLIDES, make_slide  # noqa: E402
 DEGRADATIONS = ("blur", "jpeg50_noise", "uneven_light", "green_cast_dim", "phone_eyepiece")
 EYEPIECE_RADIUS_FRAC = 0.42  # of the width: the lit disc is cut off at the top and bottom of a 4:3 photo
 EYEPIECE_EDGE_FRAC = 0.05  # soft rim, as a fraction of the radius
-# A larva counts as whole when every outline point is inside the rim's half-brightness radius
-EYEPIECE_WHOLE_R = 1.0 - EYEPIECE_EDGE_FRAC / 2
+# A larva counts as whole when its whole outline is in the fully lit disc, inside the soft rim
+EYEPIECE_WHOLE_R = 1.0 - EYEPIECE_EDGE_FRAC
 GRID_TOLERANCE = 0.01
 
 

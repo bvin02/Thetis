@@ -9,3 +9,17 @@
 
 Synthetic photos are drawn by `tools/gen_slides.py`, not photographed. Show the "Synthetic sample"
 badge whenever one appears in the app or the video.
+
+## Stress evaluation
+
+`npm run stress` (`tools/stress_eval.py`) renders about 100 harder photos into `data/stress/` (gitignored) and
+writes a table to `data/stress/stress.md`: count error, dead and abnormal precision/recall, shell-length MAE,
+whether the grid scale was right, and unsure calls, per group. The groups are crowded slides (40–130 larvae),
+touching pairs, D-stage with 30% abnormal, the five slide recipes above with new seeds, and the six committed
+photos as they are, blurred, JPEG 50 with noise, unevenly lit, dim with a green cast, and as a phone photo
+through the eyepiece (a round lit field in a dark surround). Scoring is the engine tests' (SPEC §13). In the
+eyepiece group larvae the rim cuts are left out on both sides: truth keeps larvae drawn wholly inside the fully
+lit disc, and the engine keeps detections that don't touch the edge of the view.
+
+It is synthetic: the photos come from the same generator as the fixtures, so it shows how the engine copes
+with crowding, clumps and poor photos of drawn larvae. It is not proof of accuracy on real photos.
