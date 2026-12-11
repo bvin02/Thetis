@@ -17,7 +17,7 @@ from app.rules.text import FORECAST, condition_rows, fmt_count, fmt_when, title_
 from app.services import checks as check_service
 from app.services import uploads
 from app.services.views import check_row, photo_view, photos_of_check
-from app.services.world import batch_data, check_data, load_world, settings_for
+from app.services.world import batch_data, load_world, log_start, series_for, settings_for, tank_log
 
 router = APIRouter(prefix="/api", tags=["checks"])
 
@@ -203,7 +203,9 @@ def build_check_detail(check: models.Check, session: Session) -> dict:
     series_rows = list(session.exec(
         select(models.Check).where(models.Check.batch_id == batch.id).order_by(models.Check.sampled_at, models.Check.id)
     ))
-    series = [check_data(c) for c in series_rows]
+    tank = session.get(models.Tank, check.tank_id)
+    log = tank_log(session, tank, log_start(batch.spawn_date, settings)) if tank else []
+    series = series_for(series_rows, log, settings)
     index = next(i for i, c in enumerate(series_rows) if c.id == check.id)
     kind = state.kind if state else "larval"
     replay = assess(series, batch_data(batch), kind, settings, upto=index)

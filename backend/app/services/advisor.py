@@ -11,6 +11,7 @@ from app.rules.advisor import crash_risks, forecast_json, larvae_at_risk, yield_
 from app.rules.assess import LEVEL_LABEL
 from app.rules.facts import Forecast, TankFacts, batch_loss_per_day, forecast_for, project
 from app.rules.playbook import Playbook, plant_options
+from app.rules.readings import Reading, newest_values
 from app.rules.text import fmt_count, fmt_pct, title_for
 from app.rules.water import BUFFERS, DISINFECTANTS, WaterReading
 from app.services.decisions import (
@@ -23,7 +24,7 @@ from app.services.decisions import (
     step_view,
     unanswered_view,
 )
-from app.services.world import TankState, World, load_world
+from app.services.world import TankState, World, check_reading, load_world, log_reading
 
 # ---------------------------------------------------------------- from the database to plain facts
 
@@ -53,18 +54,11 @@ def all_facts(world: World) -> dict[str, TankFacts]:
     return {state.id: tank_facts(state, world) for state in world.tanks.values()}
 
 
-def _newest_water(checks: list[models.Check], window: timedelta) -> WaterReading | None:
-    """The newest reading of each value, filling gaps only from checks close to the newest one."""
-    values: dict[str, float | None] = dict.fromkeys(("temp_c", "salinity_ppt", "ph", "omega_arag"))
-    newest = None
-    for check in sorted(checks, key=lambda c: c.sampled_at, reverse=True):
-        if newest is not None and newest - check.sampled_at > window:
-            break
-        for key in values:
-            reading = getattr(check, key)
-            if values[key] is None and reading is not None:
-                values[key] = reading
-                newest = newest or check.sampled_at
+def _newest_water(checks: list[models.Check], log: list[models.WaterReading], window: timedelta) -> WaterReading | None:
+    """The newest reading of each value, from checks and the water log, filling gaps only from readings close to the
+    newest one. A check wins a tie with the log."""
+    readings: list[Reading] = [check_reading(c) for c in checks] + [log_reading(r) for r in log]
+    values, newest = newest_values(readings, ("temp_c", "salinity_ppt", "ph", "omega_arag"), window)
     return WaterReading(**values) if newest is not None else None
 
 
@@ -72,13 +66,17 @@ def water_by_scope(world: World) -> dict[str, WaterReading]:
     window = timedelta(hours=world.cfg["line_reading_window_h"])
     water: dict[str, WaterReading] = {}
     for line_id in world.lines:
-        checks = [c for s in world.tanks.values() if s.line_id == line_id for c in s.checks]
-        reading = _newest_water(checks, window)
+        on_line = [s for s in world.tanks.values() if s.line_id == line_id]
+        checks = [c for s in on_line for c in s.checks]
+        tank_ids = {s.id for s in on_line}
+        log = [r for r in world.water_log if r.line_id == line_id or r.tank_id in tank_ids]
+        reading = _newest_water(checks, log, window)
         if reading is not None:
             water[line_id] = reading
     for state in world.tanks.values():
-        if state.line_id is None and state.checks:
-            reading = _newest_water(state.checks, window)
+        if state.line_id is None:
+            log = [r for r in world.water_log if r.tank_id == state.id]
+            reading = _newest_water(state.checks, log, window)
             if reading is not None:
                 water[state.id] = reading
     return water

@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 
-from sqlmodel import Session, select
+from sqlmodel import Session, or_, select
 
 from app import config, models
 from app.rules.assess import Assessment, LineAlert, assess, line_alert
+from app.rules.readings import WATER_KEYS, Reading, topped_up
 from app.rules.series import BatchData, CheckData, day_of
 
 
@@ -39,6 +41,51 @@ def check_data(check: models.Check) -> CheckData:
 
 def batch_data(batch: models.Batch) -> BatchData:
     return BatchData(spawn_date=batch.spawn_date, stocked=batch.stocked)
+
+
+def check_reading(check: models.Check) -> Reading:
+    return Reading(at=check.sampled_at, values={k: getattr(check, k) for k in WATER_KEYS})
+
+
+def log_reading(reading: models.WaterReading) -> Reading:
+    return Reading(at=reading.measured_at, values={k: getattr(reading, k) for k in WATER_KEYS})
+
+
+def log_for_tank(readings: Iterable[models.WaterReading], tank: models.Tank) -> list[Reading]:
+    """The water-log readings that apply to a tank, oldest first: its own, and every one taken on its line."""
+    return [
+        log_reading(r) for r in readings
+        if r.tank_id == tank.id or (tank.line_id is not None and r.line_id == tank.line_id)
+    ]
+
+
+def log_start(spawn_date: date, cfg: dict) -> datetime:
+    """The oldest water-log reading a batch's checks can read."""
+    return datetime.combine(spawn_date, time()) - timedelta(hours=cfg["line_reading_window_h"])
+
+
+def tank_log(session: Session, tank: models.Tank, since: datetime) -> list[Reading]:
+    on_tank = models.WaterReading.tank_id == tank.id
+    where = or_(on_tank, models.WaterReading.line_id == tank.line_id) if tank.line_id else on_tank
+    rows = session.exec(
+        select(models.WaterReading).where(where, models.WaterReading.measured_at >= since)
+        .order_by(models.WaterReading.measured_at, models.WaterReading.id)
+    )
+    return [log_reading(r) for r in rows]
+
+
+def series_for(checks: Sequence[models.Check], log: Sequence[Reading], cfg: dict, now: datetime | None = None) -> list[CheckData]:
+    """The batch's checks as the rules read them, each check's water topped up from the water log.
+
+    Each check reads the log up to its own time, so a saved snapshot and its replay never read a later reading. With
+    `now`, the latest check reads the log up to now: the tank's current state, which a newer reading can change.
+    """
+    window = timedelta(hours=cfg["line_reading_window_h"])
+    last = len(checks) - 1
+    return [
+        topped_up(check_data(c), log, window, now if now is not None and i == last else c.sampled_at)
+        for i, c in enumerate(checks)
+    ]
 
 
 @dataclass
@@ -88,6 +135,7 @@ class World:
     tanks: dict[str, TankState]
     alerts: dict[str, LineAlert]
     checks_by_batch: dict[int, list[models.Check]]
+    water_log: list[models.WaterReading] = field(default_factory=list)  # since the oldest running batch, oldest first
 
     @property
     def is_example(self) -> bool:
@@ -118,11 +166,18 @@ def load_world(session: Session, now: datetime | None = None) -> World:
         if batch.status == "active":
             state.batch = batch
 
+    running = [s.batch.spawn_date for s in states.values() if s.batch is not None]
+    since = log_start(min(running, default=now.date()), cfg)
+    water_log = list(session.exec(
+        select(models.WaterReading).where(models.WaterReading.measured_at >= since)
+        .order_by(models.WaterReading.measured_at, models.WaterReading.id)
+    ))
+
     for state in states.values():
         if state.batch is None:
             continue
         state.checks = checks_by_batch.get(state.batch.id, [])
-        state.data = [check_data(c) for c in state.checks]
+        state.data = series_for(state.checks, log_for_tank(water_log, state.tank), cfg, now)
         state.assessment = assess(state.data, batch_data(state.batch), state.kind, cfg)
         state.level = state.assessment.level
 
@@ -136,4 +191,4 @@ def load_world(session: Session, now: datetime | None = None) -> World:
         state.alert = alerts.get(state.line_id or "")
 
     return World(now=now, hatchery=hatchery, cfg=cfg, rooms=rooms, lines=lines, tanks=states, alerts=alerts,
-                 checks_by_batch=checks_by_batch)
+                 checks_by_batch=checks_by_batch, water_log=water_log)
