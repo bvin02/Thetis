@@ -515,9 +515,28 @@ def _summary(parsed: Parsed) -> dict:
     }
 
 
+def _line_for_new_tanks(session: Session) -> str | None:
+    """The seawater line new tanks join: the hatchery's only line. With several, which tank is on which is unknown."""
+    lines = session.exec(select(models.Line.id)).all()
+    return lines[0] if len(lines) == 1 else None
+
+
+def _new_tank_line_note(session: Session, parsed: Parsed) -> list[str]:
+    # Without a line, an intake log kept per line never reaches these runs in the comparison
+    if not parsed.new_tanks:
+        return []
+    line_id = _line_for_new_tanks(session)
+    if line_id is not None:
+        line = session.get(models.Line, line_id)
+        return [f"New tanks go on the {line.name if line else line_id} seawater line, so its water log counts for their runs."]
+    return ["New tanks go on no seawater line. Put each on its line in Setup, or only readings logged for the tank "
+            "itself will count for its runs."]
+
+
 def preview(session: Session, data: bytes, *, create_tanks: bool = True, filename: str | None = None,
             sheet: str | None = None, date_order: str | None = None) -> dict:
     parsed = parse_sheet(data, session, create_tanks=create_tanks, filename=filename, sheet=sheet, date_order=date_order)
+    parsed.notes.extend(_new_tank_line_note(session, parsed))
     return _summary(parsed) | {
         "source": parsed.source, **parsed.dates.view(),
         "columns": [
@@ -561,8 +580,9 @@ def commit(session: Session, data: bytes, filename: str | None, *, create_tanks:
         made: dict[str, str] = {}
         if parsed.new_tanks:
             room_id = _room_for_new_tanks(session, created_rooms)
+            line_id = _line_for_new_tanks(session)
             for key, tank_id in parsed.new_tanks.items():
-                session.add(models.Tank(id=tank_id, room_id=room_id, status="empty"))
+                session.add(models.Tank(id=tank_id, room_id=room_id, line_id=line_id, status="empty"))
                 made[key] = tank_id
             session.flush()
         for row in rows:

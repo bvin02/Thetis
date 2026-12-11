@@ -455,3 +455,20 @@ def test_example_runs_stay_out_once_the_hatchery_has_its_own(client):
     _upload(client, "import", "\n".join(lines[:8]).encode())
     after = client.get("/api/runs/compare").json()
     assert after["n_good"] + after["n_bad"] == 6
+
+
+def test_new_tanks_join_the_only_line_so_its_water_log_counts(client):
+    # Two lines: which one a new tank is on is unknown, so it gets none and the preview says so
+    preview = _upload(client, "preview", EXAMPLE.read_bytes()).json()
+    assert any("no seawater line" in n for n in preview["notes"])
+    with Session(db.get_engine()) as session:
+        session.delete(session.get(models.Line, "L2"))
+        for tank in session.exec(select(models.Tank).where(models.Tank.line_id == "L2")):
+            tank.line_id = "L1"
+            session.add(tank)
+        session.commit()
+    preview = _upload(client, "preview", EXAMPLE.read_bytes()).json()
+    assert any("Line 1 seawater line" in n for n in preview["notes"])
+    _upload(client, "import", EXAMPLE.read_bytes())
+    with Session(db.get_engine()) as session:
+        assert session.get(models.Tank, "T-11").line_id == "L1"
