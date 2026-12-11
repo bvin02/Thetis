@@ -1075,6 +1075,9 @@ the plant's chemicals only.
 - Target: `buffer_target_omega` (3). Shown per 1,000 L and across the line's running tanks, with the effect on Ω and pH,
   a note to try it in a jar, and the product's handling warning.
 - Products: sodium carbonate, sodium hydroxide, sodium bicarbonate. The plant's choice lives in `settings.plant`.
+- Off by default (`settings.show_doses`), because the doses haven't been tried on real water. Until a hatchery has
+  reviewed them and turns this on, the buffer step names the product and says dose guidance is off, with no amounts.
+  The example hatchery turns it on.
 
 ### 16.4 Yield suggestions
 | Suggestion | When | Source |

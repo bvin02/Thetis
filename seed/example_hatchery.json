@@ -16,7 +16,8 @@
   "chamber_depth_mm": 1.0,
   "expected_growth_um_day": 9.0,
   "target_temp_c": 25.0,
-  "check_interval_h": 48
+  "check_interval_h": 48,
+  "show_doses": true
  },
  "plan": {
   "viewbox": [
