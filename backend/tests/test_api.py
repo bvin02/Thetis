@@ -269,6 +269,27 @@ def test_samples(client):
     assert client.post("/api/samples/..%2F..%2Freal/analyze").status_code == 404
 
 
+def _set_settings(**values) -> None:
+    with Session(db.get_engine()) as session:
+        hatchery = session.get(models.Hatchery, 1)
+        hatchery.settings = {**hatchery.settings, **values}
+        session.add(hatchery)
+        session.commit()
+
+
+def test_the_hatcherys_counting_chamber_sets_the_scale_and_volume(client):
+    standard = _analyze(client)
+    assert standard["calibration"] == "grid"
+    _set_settings(grid_square_um=500.0, chamber_depth_mm=0.5)
+    small = _analyze(client)
+    assert small["calibration"] == "grid"
+    assert small["grid_spacing_px"] == pytest.approx(standard["grid_spacing_px"])
+    assert small["um_per_px"] == pytest.approx(standard["um_per_px"] / 2, rel=1e-3)
+    assert small["photo_volume_ml"] == pytest.approx(standard["photo_volume_ml"] / 8, rel=1e-3)
+    halved = [(d["length_um"] / 2, e["length_um"]) for d, e in zip(standard["detections"], small["detections"], strict=True)]
+    assert halved and all(e == pytest.approx(d, abs=0.06) for d, e in halved)
+
+
 def test_manual_scale_on_an_uncalibrated_photo(client):
     result = client.post("/api/samples/slide-low-omega/analyze").json()
     scaled = client.post(f"/api/analyze/{result['token']}/scale", json={"um_per_px": 1.6}).json()

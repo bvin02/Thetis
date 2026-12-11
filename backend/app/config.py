@@ -149,7 +149,8 @@ STAGE_BANDS_UM = (
 DEFAULTS: dict = {
     "bucket_l": 20.0,
     "concentration": 50.0,
-    "chamber_depth_mm": 1.0,
+    "chamber_depth_mm": DEFAULT_ENGINE.chamber_depth_mm,
+    "grid_square_um": DEFAULT_ENGINE.grid_square_um,  # side of one counting-grid square: 1,000 µm on a Sedgewick-Rafter
     "expected_growth_um_day": 9.0,
     "target_temp_c": 25.0,
     "check_interval_h": 48,

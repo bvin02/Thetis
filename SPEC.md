@@ -476,8 +476,9 @@ All numbers above live in `EngineParams` in `config.py`.
      group's argmax.
 
    An axis is valid when it has ≥ 2 lines, spacing CV < 5% and spacing ≥ 100 px. If both axes are
-   valid they must agree within 5% (average them). Then `um_per_px = 1000 / spacing`, converted to
-   original px. Works when the grid is within about 1° of the image axes.
+   valid they must agree within 5% (average them). Then `um_per_px = grid_square_um / spacing`, converted to
+   original px. Works when the grid is within about 1° of the image axes. `grid_square_um` is a hatchery setting
+   (1,000 by default), as is the chamber depth below.
 2. **Preset**: `settings.microscope_presets` (name → µm/px).
 3. **Manual**: the user draws a line over a known distance.
 4. **None**: sizes stay in px, and stage and growth are not computed for that check.

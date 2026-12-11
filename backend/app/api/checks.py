@@ -68,9 +68,10 @@ class ScaleRequest(BaseModel):
 
 
 @router.post("/analyze/{token}/scale")
-async def apply_manual_scale(token: str, body: ScaleRequest) -> dict:
+async def apply_manual_scale(token: str, body: ScaleRequest, session: Session = Depends(get_session)) -> dict:
+    settings = _settings(session)
     try:
-        meta, result = await run_in_threadpool(uploads.reanalyze_with_scale, token, body.um_per_px)
+        meta, result = await run_in_threadpool(uploads.reanalyze_with_scale, token, body.um_per_px, settings)
     except FileNotFoundError as error:
         raise HTTPException(404, "That photo has expired. Upload it again.") from error
     return uploads.analysis_payload(token, meta, result)

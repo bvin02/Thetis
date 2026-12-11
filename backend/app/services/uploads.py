@@ -5,6 +5,7 @@ import hashlib
 import json
 import time
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -96,6 +97,14 @@ def decode_upload(data: bytes) -> np.ndarray | None:
     return cv2.cvtColor(np.asarray(rgb), cv2.COLOR_RGB2BGR)
 
 
+def _engine_params(settings: dict | None) -> config.EngineParams:
+    """The engine's defaults, with this hatchery's counting chamber."""
+    cfg = settings or config.DEFAULTS
+    return replace(
+        config.DEFAULT_ENGINE, grid_square_um=float(cfg["grid_square_um"]), chamber_depth_mm=float(cfg["chamber_depth_mm"])
+    )
+
+
 def _preset_scale(settings: dict | None) -> float | None:
     presets = (settings or {}).get("microscope_presets") or {}
     if len(presets) == 1:
@@ -137,7 +146,7 @@ def store_and_analyze(data: bytes, filename: str | None, settings: dict | None =
         image = decode_image(encoded.tobytes())
 
     preset = _preset_scale(settings)
-    result = analyze(image, um_per_px=preset, calibration="preset")
+    result = analyze(image, um_per_px=preset, calibration="preset", params=_engine_params(settings))
     meta = {
         "token": token,
         "filename": filename,
@@ -149,7 +158,7 @@ def store_and_analyze(data: bytes, filename: str | None, settings: dict | None =
     return token, meta, result
 
 
-def reanalyze_with_scale(token: str, um_per_px: float) -> tuple[dict, AnalysisResult]:
+def reanalyze_with_scale(token: str, um_per_px: float, settings: dict | None = None) -> tuple[dict, AnalysisResult]:
     """Run the analysis again with a scale the user drew by hand."""
     meta = read_meta(token)
     if meta is None:
@@ -157,7 +166,7 @@ def reanalyze_with_scale(token: str, um_per_px: float) -> tuple[dict, AnalysisRe
     image = cv2.imread(str(image_path(token)), cv2.IMREAD_COLOR)
     if image is None:
         raise FileNotFoundError(token)
-    result = analyze(image, um_per_px=um_per_px, calibration="manual")
+    result = analyze(image, um_per_px=um_per_px, calibration="manual", params=_engine_params(settings))
     meta = meta | _scale_meta(result)
     _write_meta(token, meta)
     return meta, result
