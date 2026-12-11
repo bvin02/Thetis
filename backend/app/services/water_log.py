@@ -6,10 +6,7 @@ soon as they're saved. Importing is two steps: `preview` reads the file and writ
 """
 from __future__ import annotations
 
-import csv
-import io
 import json
-import math
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -18,6 +15,10 @@ from sqlmodel import Session, or_, select
 
 from app import config, models
 from app.rules.text import fmt_when
+from app.services import sheets
+from app.services.sheets import EMPTY as _EMPTY
+from app.services.sheets import MissingYear, SheetError
+from app.services.sheets import read_time as parse_time
 from app.services.world import settings_for
 
 VALUE_KEYS = ("temp_c", "salinity_ppt", "ph", "omega_arag", "do_mgl", "alkalinity_umol_kg")
@@ -32,14 +33,15 @@ PLAUSIBLE = {
     "omega_arag": "dose_valid_omega", "alkalinity_umol_kg": "plausible_alkalinity_umol_kg",
 }
 MAX_PROBLEMS = 200
-HEADER_SEARCH_ROWS = 10
 EXTRA_KEY_MAX_CHARS = 40
-
-_EMPTY = {"", "-", "--", "—", "–", "n/a", "na", "nd", "none", "null", "."}
 _NAME_WORDS = {"id", "no", "num", "number", "name", "code"}
+_WHEN_WHERE = {"datetime", "date", "time", "tank", "line", "place"}
+# "T1 temp", "Tank 3 pH", "L2 pH", "pH (Line 1)": a wide log's column for one place
+_PLACE_IN_HEADER = re.compile(r"(?i)(?<![a-z0-9])((?:tank|line|intake|inlet|t|l)\s*[-#]?\s*\d{1,3}[a-z]?)(?![a-z0-9])")
+_SLOT_IN_HEADER = re.compile(r"(?i)(?<![a-z0-9])(a\.?m\.?|p\.?m\.?|morning|afternoon|evening)(?![a-z0-9])")
 
 
-class WaterLogError(ValueError):
+class WaterLogError(SheetError):
     """Something about the file or the reading the user can fix. Becomes a 422 with this message."""
 
 
@@ -54,6 +56,20 @@ class Column:
     extra_key: str | None = None
     fahrenheit: bool = False
     note: str | None = None
+    # A wide log names the place in the header ("T1 temp") and a twice-daily log the time ("Temp AM")
+    place: str | None = None
+    tank_id: str | None = None
+    line_id: str | None = None
+    slot: str | None = None  # am | pm
+    decimal_comma: bool = True
+
+    def label(self, line_names: dict[str, str]) -> str | None:
+        if self.field is None:
+            return None
+        label = LABELS.get(self.field, self.extra_key)
+        if self.tank_id or self.line_id:
+            label += f" at {_place_text(self.tank_id, self.line_id, line_names)}"
+        return label + (f" ({self.slot.upper()})" if self.slot else "")
 
 
 def _tokens(header: str) -> list[str]:
@@ -115,88 +131,23 @@ def field_for(header: str) -> tuple[str | None, bool]:
 
 def parse_number(text: str) -> float | None:
     """A number, or None for an empty cell. Raises ValueError for anything else."""
-    raw = text.strip()
-    if raw.lower() in _EMPTY:
-        return None
-    if raw.count(",") == 1 and "." not in raw:
-        raw = raw.replace(",", ".")  # a decimal comma, as a European spreadsheet writes it
-    value = float(raw)
-    if not math.isfinite(value):
-        raise ValueError(text)
-    return value
-
-
-def parse_time(text: str) -> time | None:
-    """8:40, 08:40:15, 8:40 AM, 8:40pm, 8 a.m., 0840 or 840."""
-    raw = re.sub(r"\s+", " ", text.strip().lower().replace(".", ""))
-    if not raw:
-        return None
-    match = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?(?::(\d{2}))? ?(am|pm|a|p)?", raw)
-    if match:
-        hour, minute, second, half = match.groups()
-        if minute is None and half is None:
-            return None  # "8" alone could be anything
-    else:
-        match = re.fullmatch(r"(\d{1,2})(\d{2})", raw)
-        if not match:
-            return None
-        (hour, minute), second, half = match.groups(), None, None
-    h, m, s = int(hour), int(minute or 0), int(second or 0)
-    if half:
-        if not 1 <= h <= 12:
-            return None
-        h = h % 12 + (12 if half.startswith("p") else 0)
-    if h > 23 or m > 59 or s > 59:
-        return None
-    return time(h, m, s)
-
-
-_MONTH_FORMATS = ("%d-%b-%Y", "%d-%b-%y", "%d %b %Y", "%b %d %Y", "%b %d, %Y", "%d-%B-%Y", "%B %d %Y", "%B %d, %Y")
+    return sheets.read_number(text).value
 
 
 def parse_date(text: str) -> date | None:
     """ISO (2026-12-10), US month first (12/10/2026, 12/10/26) or a month name (10-Dec-2026)."""
-    raw = text.strip()
     try:
-        if match := re.fullmatch(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", raw):
-            return date(int(match[1]), int(match[2]), int(match[3]))
-        if match := re.fullmatch(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})", raw):
-            year = int(match[3]) + (2000 if len(match[3]) == 2 else 0)
-            return date(year, int(match[1]), int(match[2]))
-    except ValueError:
+        return sheets.read_date(text)
+    except MissingYear:
         return None
-    for pattern in _MONTH_FORMATS:
-        try:
-            return datetime.strptime(raw, pattern).date()
-        except ValueError:
-            continue
-    return None
 
 
 def parse_datetime(text: str) -> tuple[date, time | None] | None:
     """A date with or without a time, as one cell holds it."""
-    raw = text.strip()
-    if not raw:
-        return None
     try:
-        when = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        pass
-    else:
-        if when.tzinfo is not None:
-            when = when.astimezone().replace(tzinfo=None)  # the app keeps naive local times
-        has_time = bool(re.search(r"\d[T ]\d", raw))
-        return when.date(), when.time() if has_time else None
-    day = parse_date(raw)
-    if day is not None:
-        return day, None
-    for split in (re.match(r"(\S+)[T ]+(.+)", raw), re.match(r"(\D+ \d{1,2},? \d{4}) (.+)", raw)):
-        if split is None:
-            continue
-        day, clock = parse_date(split[1]), parse_time(split[2])
-        if day is not None and clock is not None:
-            return day, clock
-    return None
+        return sheets.read_datetime(text)
+    except MissingYear:
+        return None
 
 
 # ---------------------------------------------------------------- places
@@ -268,6 +219,8 @@ class Parsed:
     problems: list[Problem] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     rows_read: int = 0
+    source: dict = field(default_factory=dict)  # how the file was read: kind, sheet, delimiter, header rows
+    dates: sheets.DateOrder = field(default_factory=lambda: sheets.DateOrder("mdy", "not_needed"))
 
     @property
     def new_rows(self) -> list[Row]:
@@ -286,65 +239,90 @@ def _reading_signature(r: models.WaterReading) -> tuple:
     values = {k: getattr(r, k) for k in VALUE_KEYS if getattr(r, k) is not None}
     return _signature(r.tank_id, r.line_id, r.measured_at, values, r.extra)
 
+def _split_header(header: str) -> tuple[str, str | None, str | None]:
+    """"T1 Temp AM" -> ("Temp", "T1", "am"): what was measured, where, and at which reading of the day."""
+    place = slot = None
+    if match := _PLACE_IN_HEADER.search(header):
+        place, header = match[1], f"{header[: match.start()]} {header[match.end():]}"
+    if match := _SLOT_IN_HEADER.search(header):
+        slot = "am" if match[1].lower().startswith(("a", "m")) else "pm"
+        header = f"{header[: match.start()]} {header[match.end():]}"
+    rest = re.sub(r"\(\s*\)|\[\s*\]", " ", header)
+    return re.sub(r"^[\s@:,;/_-]+|[\s@:,;/_-]+$|\s+at$", "", re.sub(r"\s+", " ", rest).strip()), place, slot
 
-def _decode(data: bytes) -> str:
-    for encoding in ("utf-8-sig", "cp1252"):
+
+def _place_label(text: str, places: Places) -> bool:
+    """A cell over a group of columns that names a tank or line: "T1", "Tank 2", "Line 1"."""
+    text = text.strip()
+    if not re.search(r"[A-Za-z]", text) or not re.search(r"\d", text):
+        return False
+    return bool(_PLACE_IN_HEADER.fullmatch(text) or places.tank(text) or places.line(text))
+
+
+def _mostly_numbers(cells: list[str], decimal_comma: bool) -> bool:
+    filled = [c for c in cells if c.strip().lower() not in _EMPTY]
+    numbers = 0
+    for cell in filled:
         try:
-            return data.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("latin-1")
+            sheets.read_number(cell, decimal_comma=decimal_comma)
+            numbers += 1
+        except ValueError:
+            pass
+    return bool(filled) and numbers * 2 > len(filled)
 
 
-def _blank(cells: list[str]) -> bool:
-    return all(not c.strip() for c in cells)
-
-
-def _comment(cells: list[str]) -> bool:
-    return bool(cells) and cells[0].lstrip().startswith("#")
-
-
-def _records(text: str) -> list[tuple[int, list[str]]]:
-    """Each row with its number as a spreadsheet shows it."""
-    first = next((line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")), "")
-    delimiter = max((",", ";", "\t"), key=first.count)
-    reader = csv.reader(io.StringIO(text), delimiter=delimiter)
-    return [(number, cells) for number, cells in enumerate(reader, start=1)]
-
-
-def _columns(headers: list[str], body: list[list[str]]) -> list[Column]:
+def _columns(headers: list[str], body: list[list[str]], places: Places, delimiter: str | None) -> list[Column]:
     columns: list[Column] = []
-    taken: set[str] = set()
+    taken: set[tuple] = set()
     for index, header in enumerate(headers):
         name = header.strip()
-        kind, fahrenheit = field_for(name)
-        column = Column(index=index, header=name, field=kind, fahrenheit=fahrenheit)
+        column = Column(index=index, header=name, field=None)
+        columns.append(column)
         if not name:
             column.note = "No header, so it was ignored."
-        elif kind in taken:
+            continue
+        cells = [row[index] for row in body if index < len(row)]
+        column.decimal_comma = sheets.column_decimal_comma(cells, delimiter)
+        kind, fahrenheit = field_for(name)
+        if kind not in _WHEN_WHERE:
+            measured, place, slot = _split_header(name)
+            if place or slot:
+                if not measured:
+                    column.note = "Says where or when, but not what was measured, so it was ignored."
+                    continue
+                kind, fahrenheit = field_for(measured)
+                if kind in _WHEN_WHERE:
+                    column.note = "Couldn't tell what this column holds, so it was ignored."
+                    continue
+                column.place, column.slot = place, slot
+                name = measured
+            if place:
+                column.tank_id = places.tank(place)
+                column.line_id = None if column.tank_id else places.line(place)
+                if column.tank_id is None and column.line_id is None:
+                    column.note = f"No tank or line called {place!r}. Add it in Setup, then import again."
+                    continue
+        where = (column.tank_id, column.line_id, column.slot)
+        column.field, column.fahrenheit = kind, fahrenheit
+        if kind is not None and (kind, *where) in taken:
             column.field, column.note = None, f"A second {LABELS[kind]} column, so it was ignored."
         elif kind is None:
-            cells = [row[index] for row in body if index < len(row) and row[index].strip().lower() not in _EMPTY]
-            numbers = 0
-            for cell in cells:
-                try:
-                    parse_number(cell)
-                    numbers += 1
-                except ValueError:
-                    pass
-            if cells and numbers * 2 > len(cells):
+            if _mostly_numbers(cells, column.decimal_comma):
                 key = extra_key(name)
-                while key in {c.extra_key for c in columns} or key in VALUE_KEYS:
+                while (key, *where) in taken or key in VALUE_KEYS:
                     key += "_2"
                 column.field, column.extra_key = "extra", key
+                taken.add((key, *where))
                 column.note = f"Saved as {key}."
             else:
                 column.note = "Not numbers, so it was ignored."
+        else:
+            taken.add((kind, *where))
         if fahrenheit and column.field == "temp_c":
             column.note = "Read as °F and saved in °C."
-        if column.field and column.field != "extra":
-            taken.add(column.field)
-        columns.append(column)
+        if column.field in (*VALUE_KEYS, "extra") and column.decimal_comma and any(
+                re.search(r"\d,\d", c) for c in cells):
+            column.note = " ".join(filter(None, [column.note, "Decimal commas read as points."]))
     return columns
 
 
@@ -368,32 +346,44 @@ def check_value(key: str, value: float, cfg: dict) -> str | None:
     return f"{LABELS[key]} {_trim(value)} is outside {_trim(low)} to {_trim(high)}, so it was left out."
 
 
+def _table(data: bytes, filename: str | None, sheet: str | None) -> sheets.Table:
+    try:
+        return sheets.read_table(data, filename, sheet)
+    except SheetError as error:
+        raise WaterLogError(str(error)) from None
+
+
+def _is_header(cells: list[str]) -> bool:
+    """A header names a date column and at least one more. A title row such as "Date: November" names neither."""
+    kinds = [field_for(c)[0] for c in cells if c.strip()]
+    return len(kinds) >= 2 and any(k in ("datetime", "date") for k in kinds)
+
+
 def parse_log(data: bytes, session: Session, *, tank_id: str | None = None, line_id: str | None = None,
-              now: datetime | None = None) -> Parsed:
-    """Read a water log. `tank_id` or `line_id` is where every row was taken, for a file with no tank or line column."""
+              now: datetime | None = None, filename: str | None = None, sheet: str | None = None,
+              date_order: str | None = None) -> Parsed:
+    """Read a water log. `tank_id` or `line_id` is where every row was taken, for a file with no tank or line column.
+    `sheet` picks a workbook's sheet and `date_order` how to read 03/04/2026, when the file alone can't say."""
     now = now or datetime.now()
     cfg = settings_for(session.get(models.Hatchery, 1))
-    records = [(n, cells) for n, cells in _records(_decode(data)) if not _blank(cells) and not _comment(cells)]
+    table = _table(data, filename, sheet)
+    records = sheets.content_rows(table)
     if not records:
-        raise WaterLogError("That file has no rows.")
-
-    header_at = None
-    for position, (_, cells) in enumerate(records[:HEADER_SEARCH_ROWS]):
-        if any(field_for(c)[0] in ("datetime", "date") for c in cells):
-            header_at = position
-            break
-    if header_at is None:
-        raise WaterLogError("Couldn't find a header row with a Date column. The first row should name the columns.")
-    body = records[header_at + 1:]
-    if len(body) > config.WATER_LOG_MAX_ROWS:
-        raise WaterLogError(f"That file has more than {config.WATER_LOG_MAX_ROWS:,} rows. Split it and import each part.")
-    columns = _columns(records[header_at][1], [cells for _, cells in body])
-    by_field = {c.field: c for c in columns if c.field and c.field != "extra"}
-    extras = [c for c in columns if c.field == "extra"]
-    if not any(k in by_field for k in VALUE_KEYS) and not extras:
-        raise WaterLogError("Couldn't find a column of readings, such as Temp, Salinity, pH, Omega or DO.")
+        raise WaterLogError("That file has no rows." if table.kind == "csv" else f"The sheet {table.sheet!r} is empty.")
 
     places = Places(session)
+    header = sheets.find_header(records, _is_header, is_group=lambda text: _place_label(text, places))
+    if header is None:
+        raise WaterLogError("Couldn't find a header row with a Date column. A row near the top should name the columns.")
+    body = records[header.body_start:]
+    if len(body) > config.WATER_LOG_MAX_ROWS:
+        raise WaterLogError(f"That file has more than {config.WATER_LOG_MAX_ROWS:,} rows. Split it and import each part.")
+    columns = _columns(header.cells, [cells for _, cells in body], places, table.delimiter)
+    by_field = {c.field: c for c in columns if c.field in _WHEN_WHERE}
+    readings = [c for c in columns if c.field in (*VALUE_KEYS, "extra")]
+    if not readings:
+        raise WaterLogError("Couldn't find a column of readings, such as Temp, Salinity, pH, Omega or DO.")
+
     default_tank = default_line = None
     if tank_id:
         default_tank = places.tank(tank_id)
@@ -403,12 +393,37 @@ def parse_log(data: bytes, session: Session, *, tank_id: str | None = None, line
         default_line = places.line(line_id)
         if default_line is None:
             raise WaterLogError(f"No line called {line_id}.")
-    has_place = any(k in by_field for k in ("tank", "line", "place"))
-    if not has_place and default_tank is None and default_line is None:
+    has_place = any(k in by_field for k in ("tank", "line", "place")) or default_tank or default_line
+    unplaced = [c for c in readings if not (c.tank_id or c.line_id)]
+    if not has_place and len(unplaced) == len(readings):
         raise WaterLogError("This file has no Tank or Line column. Pick the tank or line these readings are from.")
+    if not has_place:
+        # A wide log's shared column, such as the intake's salinity, says no place of its own
+        for column in unplaced:
+            column.field, column.note = None, "Doesn't say which tank or line, so it was ignored. Pick one above to use it."
+        readings = [c for c in readings if c.field]
 
-    parsed = Parsed(columns=columns)
-    if "time" not in by_field and "datetime" not in by_field:
+    date_column = by_field.get("datetime") or by_field.get("date")
+    if date_column is None:
+        raise WaterLogError("Couldn't find a header row with a Date column. A row near the top should name the columns.")
+    date_cells = [cells[date_column.index] for _, cells in body if date_column.index < len(cells)]
+    try:
+        dates = sheets.detect_order(date_cells, date_order)
+    except SheetError as error:
+        raise WaterLogError(str(error)) from None
+    titles = [c for n, cells in records if n in header.before for c in cells]
+    year = sheets.season_year([*titles, table.sheet or "", filename or ""]) or sheets.full_date_year(date_cells)
+
+    parsed = Parsed(columns=columns, source=table.view(header), dates=dates)
+    parsed.notes.extend(sheets.header_notes(header))
+    groups: dict[tuple, list[Column]] = {}
+    for column in readings:
+        groups.setdefault((column.tank_id, column.line_id, column.slot), []).append(column)
+    slot_times = {"am": time(*config.WATER_LOG_AM_TIME), "pm": time(*config.WATER_LOG_PM_TIME)}
+    if any(c.slot for c in readings):
+        parsed.notes.append(f"AM and PM columns are saved at {slot_times['am']:%H:%M} and {slot_times['pm']:%H:%M} "
+                            "on their date.")
+    if "time" not in by_field and "datetime" not in by_field and any(not c.slot for c in readings):
         parsed.notes.append("There's no time column, so readings are saved at 00:00 on their date.")
 
     def cell(row: list[str], kind: str) -> str:
@@ -419,87 +434,111 @@ def parse_log(data: bytes, session: Session, *, tank_id: str | None = None, line
     for number, cells in body:
         parsed.rows_read += 1
 
-        def skip(reason: str, column: str | None = None, number=number) -> None:
-            parsed.problems.append(Problem(number, column, reason, "skipped"))
+        def problem(reason: str, column: str | None = None, kind: str = "skipped", number=number) -> None:
+            parsed.problems.append(Problem(number, column, reason, kind))
 
         # When
         when_text = cell(cells, "datetime") or cell(cells, "date")
-        when = parse_datetime(when_text) if when_text else None
+        try:
+            when = sheets.read_datetime(when_text, dates.order, year) if when_text else None
+        except MissingYear:
+            problem(f"{when_text!r} has no year, and the file doesn't say which season it is. Add the year, or a title "
+                    "such as '2026 season' above the header.", LABELS["date"])
+            continue
         if when is None:
-            skip(f"Couldn't read the date {when_text!r}." if when_text else "No date.", LABELS["date"])
+            problem(f"Couldn't read the date {when_text!r}." if when_text else "No date.", LABELS["date"])
             continue
         day, clock = when
         time_text = cell(cells, "time")
         if time_text:
             clock = parse_time(time_text)
             if clock is None:
-                skip(f"Couldn't read the time {time_text!r}.", LABELS["time"])
+                problem(f"Couldn't read the time {time_text!r}.", LABELS["time"])
                 continue
-        if clock is None and ("time" in by_field or "datetime" in by_field):
-            parsed.problems.append(Problem(number, LABELS["time"], "No time, so it's saved at 00:00.", "note"))
-        measured_at = datetime.combine(day, clock or time(0, 0))
-        if measured_at - now > tolerance:
-            skip("The date is in the future.", LABELS["date"])
-            continue
 
         # Where. A row that names its tank also names the tank's line, so the tank is the place.
-        row_tank, row_line = None, None
+        row_tank, row_line = default_tank, default_line
         tank_text, line_text, place_text = cell(cells, "tank"), cell(cells, "line"), cell(cells, "place")
         if tank_text:
             # Logs often note an intake reading in the tank column
             row_tank = places.tank(tank_text)
             row_line = None if row_tank else places.line(tank_text)
             if row_tank is None and row_line is None:
-                skip(f"No tank called {tank_text!r}. Add it in Setup, then import again.", LABELS["tank"])
+                problem(f"No tank called {tank_text!r}. Add it in Setup, then import again.", LABELS["tank"])
                 continue
         elif line_text:
-            row_line = places.line(line_text)
+            row_tank, row_line = None, places.line(line_text)
             if row_line is None:
-                skip(f"No line called {line_text!r}. Add it in Setup, then import again.", LABELS["line"])
+                problem(f"No line called {line_text!r}. Add it in Setup, then import again.", LABELS["line"])
                 continue
         elif place_text:
             row_tank = places.tank(place_text)
             row_line = None if row_tank else places.line(place_text)
             if row_tank is None and row_line is None:
-                skip(f"No tank or line called {place_text!r}. Add it in Setup, then import again.", LABELS["place"])
+                problem(f"No tank or line called {place_text!r}. Add it in Setup, then import again.", LABELS["place"])
                 continue
-        elif default_tank or default_line:
-            row_tank, row_line = default_tank, default_line
-        else:
-            skip("No tank or line.", LABELS["tank"])
+        elif any(k in by_field for k in ("tank", "line", "place")) and not (default_tank or default_line) and any(
+                not (tank or line) for tank, line, _ in groups):
+            problem("No tank or line.", LABELS["tank"])
             continue
 
-        # What
-        values: dict[str, float] = {}
-        extra: dict[str, float] = {}
-        for column in columns:
-            if column.field not in VALUE_KEYS and column.field != "extra":
+        # What, for each place and time the row holds a reading for
+        saved = future = False
+        for (group_tank, group_line, slot), group in groups.items():
+            at = slot_times[slot] if slot else clock
+            measured_at = datetime.combine(day, at or time(0, 0))
+            values, extra = _read_values(group, cells, cfg, problem)
+            if not values and not extra:
                 continue
-            text = cells[column.index].strip() if column.index < len(cells) else ""
-            try:
-                value = parse_number(text)
-            except ValueError:
-                parsed.problems.append(Problem(number, column.header, f"{text!r} isn't a number, so it was left out.", "left_out"))
+            if measured_at - now > tolerance:
+                future = True
                 continue
-            if value is None:
-                continue
-            if column.field == "extra":
-                extra[column.extra_key] = value
-                continue
-            if column.fahrenheit:
-                value = round((value - 32) * 5 / 9, 2)
-            problem = check_value(column.field, value, cfg)
-            if problem:
-                parsed.problems.append(Problem(number, column.header, problem, "left_out"))
-                continue
-            values[column.field] = value
-        if not values and not extra:
-            skip("No readings in this row.")
-            continue
-        parsed.rows.append(Row(number, row_tank, row_line, measured_at, values, extra))
+            if at is None and ("time" in by_field or "datetime" in by_field):
+                problem("No time, so it's saved at 00:00.", LABELS["time"], "note")
+            tank, line = (group_tank, group_line) if (group_tank or group_line) else (row_tank, row_line)
+            parsed.rows.append(Row(number, tank, line, measured_at, values, extra))
+            saved = True
+        if future:
+            problem("The date is in the future.", LABELS["date"])
+        elif not saved:
+            problem("No readings in this row.")
 
     _mark_duplicates(parsed, session)
     return parsed
+
+
+def _read_values(columns: list[Column], cells: list[str], cfg: dict, problem) -> tuple[dict, dict]:
+    values: dict[str, float] = {}
+    extra: dict[str, float] = {}
+    for column in columns:
+        text = cells[column.index].strip() if column.index < len(cells) else ""
+        try:
+            number = sheets.read_number(text, decimal_comma=column.decimal_comma)
+        except ValueError:
+            problem(f"{text!r} isn't a number, so it was left out.", column.header, "left_out")
+            continue
+        if number.value is None:
+            continue
+        value = number.value
+        if column.field == "extra":
+            extra[column.extra_key] = value
+        else:
+            says_fahrenheit = sheets.unit_says_fahrenheit(number.unit) if column.field == "temp_c" else None
+            if says_fahrenheit is not None and says_fahrenheit != column.fahrenheit:
+                units = ("°F", "°C") if says_fahrenheit else ("°C", "°F")
+                problem(f"{text!r} is in {units[0]} but the column is in {units[1]}, so it was left out.", column.header,
+                        "left_out")
+                continue
+            if column.fahrenheit:
+                value = round((value - 32) * 5 / 9, 2)
+            reason = check_value(column.field, value, cfg)
+            if reason:
+                problem(reason, column.header, "left_out")
+                continue
+            values[column.field] = value
+        if note := number.note(text):
+            problem(note, column.header, "note")
+    return values, extra
 
 
 def _mark_duplicates(parsed: Parsed, session: Session) -> None:
@@ -550,13 +589,16 @@ def _summary(parsed: Parsed) -> dict:
     }
 
 
-def preview(session: Session, data: bytes, *, tank_id: str | None = None, line_id: str | None = None) -> dict:
+def preview(session: Session, data: bytes, *, tank_id: str | None = None, line_id: str | None = None,
+            filename: str | None = None, sheet: str | None = None, date_order: str | None = None) -> dict:
     """What an import would save, without saving anything."""
-    parsed = parse_log(data, session, tank_id=tank_id, line_id=line_id)
+    parsed = parse_log(data, session, tank_id=tank_id, line_id=line_id, filename=filename, sheet=sheet,
+                       date_order=date_order)
     places = Places(session)
     return _summary(parsed) | {
+        "source": parsed.source, **parsed.dates.view(),
         "columns": [
-            {"header": c.header, "field": c.field, "label": LABELS.get(c.field or "", c.extra_key), "note": c.note}
+            {"header": c.header, "field": c.field, "label": c.label(places.line_names), "note": c.note}
             for c in parsed.columns
         ],
         "rows": [_row_view(r, places) for r in parsed.rows[: config.WATER_LOG_PREVIEW_ROWS]],
@@ -564,9 +606,10 @@ def preview(session: Session, data: bytes, *, tank_id: str | None = None, line_i
 
 
 def commit(session: Session, data: bytes, filename: str | None, *, tank_id: str | None = None,
-           line_id: str | None = None) -> dict:
+           line_id: str | None = None, sheet: str | None = None, date_order: str | None = None) -> dict:
     """Save the rows `preview` showed as ready. Saves nothing, and makes no import to undo, when every row is a duplicate."""
-    parsed = parse_log(data, session, tank_id=tank_id, line_id=line_id)
+    parsed = parse_log(data, session, tank_id=tank_id, line_id=line_id, filename=filename, sheet=sheet,
+                       date_order=date_order)
     hatchery = session.get(models.Hatchery, 1)
     rows = parsed.new_rows
     record = None

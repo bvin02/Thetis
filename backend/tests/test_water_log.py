@@ -15,6 +15,7 @@ from app.seed import run_seed
 from app.services.advisor import water_by_scope
 from app.services.water_log import field_for, parse_datetime, parse_time
 from app.services.world import load_world
+from tests.xlsx import Time, workbook
 
 WATER = config.FIXTURES_DIR / "water"
 
@@ -171,6 +172,154 @@ def test_files_it_cant_read(client):
     future = (datetime.now() + timedelta(days=2)).strftime("%Y-%m-%d %H:%M")
     result = _upload(client, "preview", f"Date and time,Tank,pH\n{future},T-01,7.9\n".encode()).json()
     assert result["rows_ready"] == 0 and _problem(result, 2)[0]["message"] == "The date is in the future."
+
+
+# ---------------------------------------------------------------- messy files
+
+
+def _column(result: dict, header: str) -> dict:
+    return next(c for c in result["columns"] if c["header"] == header)
+
+
+def test_a_wide_log_typed_up_from_paper(client):
+    """Windows-1252, semicolons, titles over a two-row header and a units row, day-first dates, clutter in the cells."""
+    response = _upload(client, "preview", _example("example_wide_log_dayfirst.csv"))
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["source"] == {"kind": "csv", "sheet": None, "sheets": [], "delimiter": "semicolons",
+                                "encoding": "Windows-1252", "header_rows": [5, 6], "units_row": 7}
+    assert (result["date_order"], result["date_order_how"]) == ("dmy", "detected")
+    assert "13/11/2026" in result["date_order_note"]
+    assert result["notes"][0] == "Rows 2 to 3, above the header, were read as a title or notes and not imported."
+
+    # One column per place and parameter, its unit from the units row
+    assert _column(result, "T1 Temp (°C)")["label"] == "Temperature °C at T-01"
+    assert _column(result, "T3 pH (NBS)")["label"] == "pH at T-03"
+    assert _column(result, "L2 Sal (ppt)") | {"note": None} == {
+        "header": "L2 Sal (ppt)", "field": "salinity_ppt", "label": "Salinity ppt at Line 2", "note": None}
+    assert _column(result, "L2 Sal (ppt)")["note"] == "Decimal commas read as points."
+
+    # Three sheet rows, one reading per place in each
+    assert result["rows_read"] == 4 and result["rows_ready"] == 9 and result["rows_skipped"] == 1
+    first = [(r["place_text"], r["measured_at"], r["temp_c"], r["ph"], r["salinity_ppt"]) for r in result["rows"][:3]]
+    assert first == [("T-01", "2026-11-13T08:00:00", 25.1, 7.98, None), ("T-03", "2026-11-13T08:00:00", 25.3, 7.9, None),
+                     ("Line 2", "2026-11-13T08:00:00", 24.8, None, 29.5)]
+    messages = {(p["row"], p["column"]): (p["kind"], p["message"]) for p in result["problems"]}
+    assert messages[(8, "T3 pH (NBS)")] == ("note", "'~7,9' was saved as 7.9; the sheet marked it as approximate.")
+    assert messages[(9, "L2 Sal (ppt)")] == ("note", "'>35' was saved as 35, the limit it gave; the real value was higher.")
+    assert messages[(10, "T3 Temp (°C)")] == ("left_out", "'broken' isn't a number, so it was left out.")
+    assert messages[(12, None)] == ("skipped", "No readings in this row.")
+
+    saved = _upload(client, "import", _example("example_wide_log_dayfirst.csv")).json()
+    assert saved["rows_saved"] == 9
+    assert {(r.tank_id, r.line_id) for r in _readings()} == {("T-01", None), ("T-03", None), (None, "L2")}
+
+
+def test_am_and_pm_columns_with_no_year_on_the_dates(client):
+    data = _example("example_am_pm_log_tabs.csv")
+    result = _upload(client, "preview", data, line_id="L2").json()
+    assert result["source"]["delimiter"] == "tabs" and result["source"]["encoding"] == "UTF-8"
+    assert _column(result, "Temp PM")["label"] == "Temperature °C (PM)"
+    assert "AM and PM columns are saved at 08:00 and 16:00 on their date." in result["notes"]
+    assert [(r["measured_at"], r["temp_c"], r["ph"]) for r in result["rows"]] == [
+        ("2026-11-01T08:00:00", 25.1, 7.92), ("2026-11-01T16:00:00", 25.6, 7.88), ("2026-11-02T08:00:00", 25.0, 7.9),
+        ("2026-11-03T08:00:00", 24.9, 7.94), ("2026-11-03T16:00:00", 25.4, 7.91),
+    ]
+    assert result["rows"][0]["do_mgl"] == 7.1 and result["rows"][1]["do_mgl"] is None
+    assert _problem(result, 6) == [{"row": 6, "column": "Sal AM", "kind": "note",
+                                    "message": "'<5' was saved as 5, the limit it gave; the real value was lower."}]
+
+    # Without the title there's no season year, so dates without one are skipped, with the reason
+    untitled = data.replace(b"Intake log 2026\n", b"")
+    skipped = _upload(client, "preview", untitled, line_id="L2").json()
+    assert skipped["rows_ready"] == 0 and skipped["rows_skipped"] == 3
+    assert "'Nov 1' has no year" in _problem(skipped, 3)[0]["message"]
+    # A file name with the year is enough
+    assert _upload(client, "preview", untitled, name="intake 2026.csv", line_id="L2").json()["rows_ready"] == 5
+
+
+def test_ambiguous_dates_are_read_month_first_unless_flipped(client):
+    data = b"Date,Tank,pH\n03/04/2026,T-01,7.9\n05/06/2026,T-01,7.8\n"
+    result = _upload(client, "preview", data).json()
+    assert (result["date_order"], result["date_order_how"]) == ("mdy", "assumed")
+    assert "Choose day first if that's wrong." in result["date_order_note"]
+    assert [r["measured_at"][:10] for r in result["rows"]] == ["2026-03-04", "2026-05-06"]
+    flipped = _upload(client, "preview", data, date_order="dmy").json()
+    assert [r["measured_at"][:10] for r in flipped["rows"]] == ["2026-04-03", "2026-06-05"]
+    assert flipped["date_order_how"] == "chosen"
+    assert _upload(client, "import", data, date_order="dmy").json()["rows_saved"] == 2
+    assert [r.measured_at.date() for r in _readings()] == [date(2026, 4, 3), date(2026, 6, 5)]
+    assert _upload(client, "preview", data, date_order="dym").status_code == 422
+
+
+def test_a_unit_in_a_cell_that_contradicts_the_header_is_left_out(client):
+    data = "Date,Tank,Temp (°C),NH3 (mg/L)\n11/20/26,T-01,77 F,<0.1\n11/20/26,T-02,25.1 °C,0.02\n".encode()
+    result = _upload(client, "preview", data).json()
+    assert _problem(result, 2)[0] | {"message": ""} == {"row": 2, "column": "Temp (°C)", "kind": "left_out", "message": ""}
+    assert "'77 F' is in °F but the column is in °C" in _problem(result, 2)[0]["message"]
+    assert result["rows"][0]["extra"] == {"nh3_mgl": 0.1}  # the bound, with a note on the row
+    assert _problem(result, 2)[1]["kind"] == "note" and result["rows"][1]["temp_c"] == 25.1
+
+
+def test_a_log_of_other_numbers_only_still_has_a_header(client):
+    result = _upload(client, "preview", b"Date,Tank,NH3 (mg/L)\n11/20/26,T-01,0.02\n").json()
+    assert result["rows"][0]["extra"] == {"nh3_mgl": 0.02}
+
+
+def test_a_wide_column_for_a_tank_not_set_up_is_ignored_with_the_reason(client):
+    data = b"Date,T1 pH,T99 pH,Sal\n11/20/26,7.9,7.8,29\n"
+    result = _upload(client, "preview", data).json()
+    assert _column(result, "T99 pH")["note"] == "No tank or line called 'T99'. Add it in Setup, then import again."
+    # A shared column says no place of its own in a file with no Tank column
+    assert _column(result, "Sal")["field"] is None and "Doesn't say which tank or line" in _column(result, "Sal")["note"]
+    assert [(r["tank_id"], r["ph"]) for r in result["rows"]] == [("T-01", 7.9)]
+    # Picking where the file's readings were taken puts the shared column there
+    placed = _upload(client, "preview", data, line_id="L1").json()
+    assert [(r["tank_id"], r["line_id"], r["ph"], r["salinity_ppt"]) for r in placed["rows"]] == [
+        ("T-01", None, 7.9, None), (None, "L1", None, 29.0)]
+
+
+def _xlsx_upload(client: TestClient, path: str, data: bytes, **form):
+    return client.post(f"/api/water/{path}", data=form, files={
+        "file": ("log.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
+
+
+def test_an_excel_workbook(client):
+    data = workbook({
+        "Cover": [],
+        "Log": [["Hatchery water log 2026"], [], ["Date", "Time", "Tank", "Temp (C)", "pH", "Checked by"],
+                [date(2026, 11, 20), Time(7, 45), "T-01", 25.3, 7.98, "DO"],
+                [datetime(2026, 11, 20, 14, 30), None, "t3", 25.1, "7,9", True]],
+        "Line log": [["Date", "Line", "Omega"], [date(2026, 11, 21), "L1", 2.9]],
+    })
+    result = _xlsx_upload(client, "preview", data).json()
+    assert result["source"] | {"header_rows": None} == {
+        "kind": "xlsx", "sheet": "Log", "sheets": ["Cover", "Log", "Line log"], "delimiter": None, "encoding": None,
+        "header_rows": None, "units_row": None}
+    assert result["source"]["header_rows"] == [3]
+    assert [(r["tank_id"], r["measured_at"], r["temp_c"], r["ph"]) for r in result["rows"]] == [
+        ("T-01", "2026-11-20T07:45:00", 25.3, 7.98), ("T-03", "2026-11-20T14:30:00", 25.1, 7.9)]
+
+    other = _xlsx_upload(client, "preview", data, sheet="Line log").json()
+    assert other["source"]["sheet"] == "Line log" and other["rows"][0]["omega_arag"] == 2.9
+    assert _xlsx_upload(client, "import", data, sheet="Line log").json()["rows_saved"] == 1
+    missing = _xlsx_upload(client, "preview", data, sheet="Nope")
+    assert missing.status_code == 422 and "The sheets are: Cover, Log, Line log." in missing.json()["detail"]
+    assert "is empty" in _xlsx_upload(client, "preview", data, sheet="Cover").json()["detail"]
+
+
+def test_an_old_excel_file_is_refused_with_what_to_do(client):
+    response = client.post("/api/water/preview", files={"file": ("log.xls", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(64),
+                                                                  "application/vnd.ms-excel")})
+    assert response.status_code == 422
+    assert response.json()["detail"] == ("That's an old Excel file (.xls). In Excel, choose Save As and save it as .xlsx "
+                                         "or CSV, then import that.")
+
+
+def test_an_excel_file_over_the_size_limit_is_refused(client, monkeypatch):
+    monkeypatch.setattr(config, "WATER_LOG_MAX_BYTES", 100)
+    data = workbook({"Log": [["Date", "Tank", "pH"], [date(2026, 11, 20), "T-01", 7.9]]})
+    assert _xlsx_upload(client, "preview", data).status_code == 413
 
 
 def test_a_file_over_the_size_limit_is_refused(client, monkeypatch):

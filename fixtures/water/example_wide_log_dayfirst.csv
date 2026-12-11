@@ -1,0 +1,12 @@
+# EXAMPLE DATA: made up for tests and for trying the import. Not from a real hatchery. A paper log typed into Excel on Windows: one row a day, columns per tank.
+Larval room water log;;;;;;;
+Season 2026, first readings of the day;;;;;;;
+;;;;;;;
+Date;Time;T1;;T3;;L2;
+;;Temp;pH;Temp;pH;Temp;Sal
+;;°C;NBS;°C;NBS;°C;ppt
+13/11/2026;08:00;25,1;7,98;25,3 C;~7,9;24,8;29,5
+14/11/2026;08:10;25,0;n/a;—;8,1*;24,9;>35
+15/11/2026;08:05;25,2;7,95;broken;7,96;24,7;29,4
+;;;;;;;
+16/11/2026;;;;;;;

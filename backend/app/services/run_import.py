@@ -16,22 +16,10 @@ from sqlmodel import Session, select
 
 from app import config, models
 from app.rules.text import fmt_when
+from app.services import sheets
 from app.services.setup import tank_blocker
-from app.services.water_log import (
-    _EMPTY,
-    _NAME_WORDS,
-    Places,
-    Problem,
-    _blank,
-    _comment,
-    _decode,
-    _place_key,
-    _records,
-    _tokens,
-    extra_key,
-    parse_date,
-    parse_number,
-)
+from app.services.sheets import EMPTY as _EMPTY
+from app.services.water_log import _NAME_WORDS, Places, Problem, _place_key, _tokens, extra_key, parse_date, parse_number
 
 FIELD_LABELS = {
     "code": "Run", "tank": "Tank", "spawn_date": "Spawn date", "end_date": "End date", "broodstock": "Broodstock",
@@ -261,7 +249,10 @@ class Parsed:
 
 def parse_sheet(data: bytes, session: Session, *, create_tanks: bool = True, today: date | None = None) -> Parsed:
     today = today or date.today()
-    records = [(n, cells) for n, cells in _records(_decode(data)) if not _blank(cells) and not _comment(cells)]
+    try:
+        records = sheets.content_rows(sheets.read_table(data))
+    except sheets.SheetError as error:
+        raise RunSheetError(str(error)) from None
     if not records:
         raise RunSheetError("That file has no rows.")
     header_at = next(
