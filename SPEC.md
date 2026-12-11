@@ -421,6 +421,14 @@ def summarize(dets: list[Detection], um_per_px: float | None, settings: Settings
    - `GaussianBlur` with σ = k/6.
    - Upsample back (`INTER_LINEAR`).
 4. `d = bg − gray`, then `d −= median(d)`. Noise `σ = 1.4826 × median(|d|)`. `diff = max(d, 0)`.
+
+   **Round field of view** (a phone held to the eyepiece). The surround is the dark regions (smoothed ×4 copy
+   below 0.35 × its 95th percentile) that reach the photo's edge, are ≥ 0.2% of it, and lie at least half
+   beyond the lit field's convex hull (an air bubble on the edge bites into the field instead). With no
+   surround, steps 3–4 run as above. With one, widen it by the soft rim (1.5% of the long side; the photo's
+   edge next to the surround counts as surround first), give those pixels the nearest in-view gray before
+   step 3, take the median, σ and the bubble level over the view only, and set `d = 0` outside it. An object
+   within 3 px of the rim gets `touches_edge`.
 5. **Grid** (§5.4). For each detected grid line, replace `diff` across the band
    `[start − 3, end + 3]` by linear interpolation between the band's two edges, so larvae that
    cross a line stay whole.
@@ -454,7 +462,7 @@ def summarize(dets: list[Detection], um_per_px: float | None, settings: Settings
       truth on the synthetic slides. Show it as "beta".
     - **Interior** = `median(inner)`. Negative means brighter than the background, i.e. an air
       bubble.
-    - **touches_edge**: the bounding box touches the image border.
+    - **touches_edge**: the bounding box touches the image border, or the object reaches a round view's rim.
 11. **Classification**, first match wins. `A_ref` is the median area of round candidates (area ≥ 300,
     solidity ≥ 0.9, aspect ≤ 1.6, interior ≥ −3σ).
     - **ignore** if any of these holds:
@@ -492,7 +500,10 @@ All numbers above live in `EngineParams` in `config.py`.
 
    An axis is valid when it has ≥ 2 lines, spacing CV < 5% and spacing ≥ 100 px. If both axes are
    valid they must agree within 5% (average them). Then `um_per_px = grid_square_um / spacing`, converted to
-   original px. Works when the grid is within about 1° of the image axes. `grid_square_um` is a hatchery setting
+   original px. Works when the grid is within about 1° of the image axes. In a round view (§5.2) the profiles
+   are medians over the view only, rows and columns crossing < 30% of the widest chord are skipped, the
+   profile's 61 px running median is subtracted (the rim shades it), and a run cut off by the end of the
+   searched span is not a line. `grid_square_um` is a hatchery setting
    (1,000 by default), as is the chamber depth below.
 2. **Preset**: `settings.microscope_presets` (name → µm/px). With exactly one preset, it's used whenever no grid is
    in view. With more, the tech picks one on New check.

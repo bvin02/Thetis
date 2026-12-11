@@ -41,6 +41,68 @@ def _background(gray: np.ndarray, p: EngineParams) -> np.ndarray:
     return cv2.resize(blurred, (w, h), interpolation=cv2.INTER_LINEAR)
 
 
+def _outside_view(gray: np.ndarray, p: EngineParams) -> np.ndarray | None:
+    """The dark surround of a lit field of view (a phone held to the eyepiece), or None.
+
+    Only large dark regions that reach the photo's edge count, so a dark larva, a vignette or uneven
+    light does not make a surround. And the lit field is convex, so a surround lies mostly beyond the
+    field's convex outline: a dark air bubble on the photo's edge bites into the field instead.
+    """
+    h, w = gray.shape
+    f = p.bg_downsample
+    small = cv2.resize(gray, (max(1, w // f), max(1, h // f)), interpolation=cv2.INTER_AREA)
+    small = cv2.GaussianBlur(small, (0, 0), p.view_smooth_px)
+    lit_level = float(np.percentile(small, p.view_lit_percentile))
+    dark = (small < p.view_dark_frac * lit_level).astype(np.uint8)
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
+    if n <= 1:
+        return None
+    border = np.unique(np.concatenate([labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1]]))
+    candidates = [i for i in border if i != 0 and stats[i, cv2.CC_STAT_AREA] >= p.view_min_dark_frac * small.size]
+    if not candidates:
+        return None
+    lit = (~np.isin(labels, candidates)).astype(np.uint8)
+    contours, _ = cv2.findContours(lit, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return None
+    hull = np.zeros_like(lit)
+    cv2.fillConvexPoly(hull, cv2.convexHull(np.vstack(contours)), 1)
+    keep = [i for i in candidates if (hull[labels == i] == 0).mean() >= p.view_beyond_hull_frac]
+    if not keep:
+        return None
+    outside = np.isin(labels, keep).astype(np.float32)
+    return cv2.resize(outside, (w, h), interpolation=cv2.INTER_LINEAR) > 0.5
+
+
+def _off_view(outside: np.ndarray, p: EngineParams) -> np.ndarray:
+    """The surround widened by the soft rim inside it.
+
+    Where the rim runs off the photo the surround goes on past the edge, so the stretch of the photo's
+    edge next to it is surround too; otherwise a sliver of rim is left in view there.
+    """
+    h, w = outside.shape
+    kernel = _ellipse(_odd(2 * p.view_margin_frac * max(h, w) + 1))
+    seeds = outside.astype(np.uint8)
+    frame = np.zeros_like(seeds)
+    frame[[0, -1], :] = 1
+    frame[:, [0, -1]] = 1
+    seeds |= cv2.dilate(seeds, kernel) & frame
+    return cv2.dilate(seeds, kernel) > 0
+
+
+def _extend_view(gray: np.ndarray, off: np.ndarray) -> np.ndarray:
+    """Give every pixel outside the view the value of the nearest pixel in view.
+
+    The background estimate then follows the view's own light up to the rim instead of the dark
+    surround or one flat level, either of which leaves a false dark ring along the rim.
+    """
+    _, nearest = cv2.distanceTransformWithLabels(off.astype(np.uint8), cv2.DIST_L2, 5,
+                                                 labelType=cv2.DIST_LABEL_PIXEL)
+    # Pixels in view are labelled 1..N in raster order; the rest carry their nearest one's label
+    values = np.concatenate([np.zeros(1, np.float32), gray[~off]])
+    return values[nearest]
+
+
 def _threshold(diff: np.ndarray, sigma: float, p: EngineParams) -> float:
     floor = p.thresh_sigma * sigma
     candidates = diff[diff > p.otsu_floor_sigma * sigma]
@@ -134,7 +196,7 @@ def _simplify(contour: np.ndarray, p: EngineParams) -> np.ndarray:
 
 
 def _measure(label_img: np.ndarray, stats_row: np.ndarray, label: int, d: np.ndarray, gray: np.ndarray,
-             bright_level: float, p: EngineParams) -> dict | None:
+             bright_level: float, p: EngineParams, rim: np.ndarray | None = None) -> dict | None:
     """All per-object features, in processing px."""
     x, y, w, h, _ = stats_row
     roi = (label_img[y : y + h, x : x + w] == label).astype(np.uint8)
@@ -194,6 +256,8 @@ def _measure(label_img: np.ndarray, stats_row: np.ndarray, label: int, d: np.nda
 
     im_h, im_w = gray.shape
     touches = bool(x <= 0 or y <= 0 or x + w >= im_w or y + h >= im_h)
+    if rim is not None and not touches:
+        touches = bool(rim[y : y + h, x : x + w][roi > 0].any())
     moments = cv2.moments(roi, binaryImage=True)
     if moments["m00"] > 0:
         cx, cy = x + moments["m10"] / moments["m00"], y + moments["m01"] / moments["m00"]
@@ -293,12 +357,28 @@ def analyze(img_bgr: np.ndarray, *, um_per_px: float | None = None, calibration:
 
     # 2-4. Difference from the estimated background
     gray = _to_gray(work, p)
-    d = _background(gray, p) - gray
-    d -= float(np.median(d))
-    sigma = max(p.mad_to_sigma * float(np.median(np.abs(d))), 1e-3)
+    outside = _outside_view(gray, p)
+    in_view: np.ndarray | None = None
+    rim: np.ndarray | None = None
+    if outside is None:
+        d = _background(gray, p) - gray
+        d -= float(np.median(d))
+        sigma = max(p.mad_to_sigma * float(np.median(np.abs(d))), 1e-3)
+        typical_gray = float(np.median(gray))
+    else:
+        # The dark surround is not slide: keep it out of the background, the statistics and the mask.
+        # The soft rim goes too, and anything reaching it is cut by it, like a larva on the photo's edge.
+        off = _off_view(outside, p)
+        in_view = ~off
+        typical_gray = float(np.median(gray[in_view]))
+        d = _background(_extend_view(gray, off), p) - gray
+        d -= float(np.median(d[in_view]))
+        sigma = max(p.mad_to_sigma * float(np.median(np.abs(d[in_view]))), 1e-3)
+        d[off] = 0.0
+        rim = cv2.dilate(off.astype(np.uint8), _ellipse(2 * p.view_touch_px + 1)) > 0
 
     # 5. Grid lines: calibrate, then remove them so larvae on a line stay whole
-    grid = calibrate.find_grid(np.maximum(d, 0), sigma, p)
+    grid = calibrate.find_grid(np.maximum(d, 0), sigma, p, in_view)
     grid_spacing_orig: float | None = None
     um_per_px_orig: float | None = None
     calibration_used: Calibration = "none"
@@ -318,12 +398,12 @@ def analyze(img_bgr: np.ndarray, *, um_per_px: float | None = None, calibration:
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
 
     # 10. Features
-    bright_level = p.bubble_bright_ratio * float(np.median(gray))
+    bright_level = p.bubble_bright_ratio * typical_gray
     objects = []
     for label in range(1, n):
         if stats[label, cv2.CC_STAT_AREA] < p.min_component_px:
             continue
-        obj = _measure(labels, stats[label], label, d, gray, bright_level, p)
+        obj = _measure(labels, stats[label], label, d, gray, bright_level, p, rim)
         if obj is not None:
             objects.append(obj)
 
