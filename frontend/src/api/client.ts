@@ -25,6 +25,7 @@ async function send<T>(url: string, init?: RequestInit): Promise<T> {
     throw new ApiError(0, "Can't reach the Thetis server. Is npm run dev running?")
   }
   if (!res.ok) throw new ApiError(res.status, await readError(res))
+  if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
 }
 
@@ -32,12 +33,16 @@ export function getJSON<T>(url: string): Promise<T> {
   return send<T>(url)
 }
 
-export function postJSON<T>(url: string, body?: unknown, method: 'POST' | 'PATCH' = 'POST'): Promise<T> {
+export function postJSON<T>(url: string, body?: unknown, method: 'POST' | 'PATCH' | 'PUT' = 'POST'): Promise<T> {
   return send<T>(url, {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
+}
+
+export function deleteJSON(url: string): Promise<void> {
+  return send<void>(url, { method: 'DELETE' })
 }
 
 export function postFile<T>(url: string, file: File): Promise<T> {

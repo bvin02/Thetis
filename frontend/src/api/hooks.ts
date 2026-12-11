@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getJSON, postJSON } from './client'
-import type { AdvisorPage, DecisionView, Floor, TankDetail } from './types'
+import type { AdvisorPage, DecisionView, Floor, SetupView, TankDetail } from './types'
 
 export function useFloor() {
   return useQuery({
@@ -24,7 +24,7 @@ export function useInvalidateAll() {
   const client = useQueryClient()
   return () =>
     Promise.all(
-      [['floor'], ['tank'], ['tanks'], ['decisions'], ['checks'], ['check'], ['photos-tree'], ['advisor']].map((queryKey) =>
+      [['floor'], ['tank'], ['tanks'], ['decisions'], ['checks'], ['check'], ['photos-tree'], ['advisor'], ['setup']].map((queryKey) =>
         client.invalidateQueries({ queryKey }),
       ),
     )
@@ -72,4 +72,8 @@ export interface ClaudeStatus {
 
 export function useClaudeStatus() {
   return useQuery({ queryKey: ['claude-status'], queryFn: () => getJSON<ClaudeStatus>('/api/claude/status'), staleTime: 30_000 })
+}
+
+export function useSetup() {
+  return useQuery({ queryKey: ['setup'], queryFn: () => getJSON<SetupView>('/api/setup') })
 }

@@ -23,10 +23,12 @@ export interface Shell {
   settings: { bucket_l: number; concentration: number }
 }
 
+export interface TankGeom { cx: number; cy: number; r: number; x: number; y: number; w: number; h: number }
+
 export interface TankSummary {
   id: string
   shape: 'circle' | 'rect'
-  geom: { cx: number; cy: number; r: number; x: number; y: number; w: number; h: number }
+  geom: TankGeom | null  // null: added in Setup, not drawn on the plan
   room_id: string
   room_name: string
   room_kind: string
@@ -571,4 +573,59 @@ export interface AnalysisProgress {
   error: string | null
   model: string
   cached?: boolean
+}
+
+export interface SetupHatchery {
+  name: string
+  user_name: string
+  user_initials: string
+  user_role: string
+  is_example: boolean
+}
+
+export interface SetupRoom {
+  id: string
+  name: string
+  kind: 'larval' | 'setting'
+  caption: string | null
+  tank_ids: string[]
+  delete_blocker: string | null
+}
+
+export interface SetupLine {
+  id: string
+  name: string
+  tank_ids: string[]
+  delete_blocker: string | null
+}
+
+export interface SetupTank {
+  id: string
+  room_id: string
+  line_id: string | null
+  volume_l: number
+  status: string
+  on_plan: boolean
+  is_example: boolean
+  delete_blocker: string | null
+}
+
+export interface Consent {
+  on: boolean
+  text: string
+  text_version: string
+  status_text: string
+  agreed_by: string | null
+  agreed_at: string | null
+  agreed_version: string | null
+  withdrawn_by: string | null
+  withdrawn_at: string | null
+}
+
+export interface SetupView {
+  hatchery: SetupHatchery | null
+  rooms: SetupRoom[]
+  lines: SetupLine[]
+  tanks: SetupTank[]
+  consent: Consent
 }

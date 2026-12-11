@@ -88,7 +88,8 @@ export default function FloorPage() {
       <>
         <TopBar crumbs={['Floor']} />
         <EmptyState title="No hatchery set up yet">
-          Stop the servers and run <span className="mono">npm run seed</span> to load the example hatchery.
+          Add your rooms, seawater lines and tanks in <Link to="/setup" className="text-brand underline-offset-2">Setup</Link>.
+          To try Thetis on the example hatchery instead, stop the servers and run <span className="mono">npm run seed</span>.
         </EmptyState>
       </>
     )

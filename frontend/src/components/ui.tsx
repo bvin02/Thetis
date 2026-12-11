@@ -75,6 +75,15 @@ export function Segmented<T extends string>({ value, options, onChange, label, s
   )
 }
 
+export function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-xs text-ink-4">{label}</label>
+      {children}
+    </div>
+  )
+}
+
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const message = error instanceof ApiError || error instanceof Error ? error.message : 'Something went wrong.'
   return (

@@ -26,6 +26,10 @@ const NAV: { to: string; label: string; end?: boolean; icon: ReactNode }[] = [
     to: '/photos', label: 'Photo library',
     icon: <svg {...ICON}><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="11" r="2" /><path d="M21 17l-5-5-8 7" /></svg>,
   },
+  {
+    to: '/setup', label: 'Setup',
+    icon: <svg {...ICON}><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" /></svg>,
+  },
 ]
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
