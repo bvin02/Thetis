@@ -4,8 +4,9 @@ import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { deleteJSON, postFile, postJSON } from '../api/client'
 import { useInvalidateAll, useSetup, useWaterImports } from '../api/hooks'
-import type { SetupLine, SetupTank, WaterImport, WaterLogImportResult, WaterLogPreview, WaterLogProblem, WaterLogValues, WaterReadingView } from '../api/types'
+import type { DateOrder, SetupLine, SetupTank, WaterImport, WaterLogImportResult, WaterLogPreview, WaterLogProblem, WaterLogValues, WaterReadingView } from '../api/types'
 import { Dialog } from '../components/Dialog'
+import { ImportReading, readingFields, SHEET_FILES } from '../components/ImportReading'
 import { Card, Row, RowActions, SmallButton, Table } from '../components/setup/Panels'
 import { TopBar } from '../components/shell/TopBar'
 import { useToast } from '../components/toastContext'
@@ -57,10 +58,14 @@ function others(values: WaterLogValues) {
   return extra.join(' · ') || '—'
 }
 
-function Preview({ preview }: { preview: WaterLogPreview }) {
+function Preview({ preview, onSheet, onDateOrder }: {
+  preview: WaterLogPreview
+  onSheet: (sheet: string) => void
+  onDateOrder: (order: DateOrder) => void
+}) {
   const counts = [
     `${preview.rows_read} ${preview.rows_read === 1 ? 'row' : 'rows'} read`,
-    `${preview.rows_ready} ready to import`,
+    `${preview.rows_ready} ${preview.rows_ready === 1 ? 'reading' : 'readings'} ready to import`,
     preview.rows_skipped ? `${preview.rows_skipped} skipped` : null,
     preview.duplicates ? `${preview.duplicates} already imported` : null,
     preview.cells_left_out ? `${preview.cells_left_out} ${preview.cells_left_out === 1 ? 'value' : 'values'} left out` : null,
@@ -68,6 +73,7 @@ function Preview({ preview }: { preview: WaterLogPreview }) {
   return (
     <div className="flex flex-col gap-4 border-t border-divider pt-4">
       <p className="m-0 text-[13px] font-medium">{counts.join(' · ')}</p>
+      <ImportReading reading={preview} idPrefix="water" onSheet={onSheet} onDateOrder={onDateOrder} />
       {preview.notes.map((note) => <p key={note} className="m-0 text-[13px] text-ink-3">{note}</p>)}
 
       <div className="flex flex-col gap-1.5">
@@ -139,14 +145,18 @@ function Preview({ preview }: { preview: WaterLogPreview }) {
 function ImportCard({ lines, tanks }: { lines: SetupLine[]; tanks: SetupTank[] }) {
   const [file, setFile] = useState<File | null>(null)
   const [place, setPlace] = useState('')
+  const [sheet, setSheet] = useState('')
+  const [dateOrder, setDateOrder] = useState('')
   const input = useRef<HTMLInputElement | null>(null)
   const invalidate = useInvalidateAll()
   const toast = useToast()
+  type Options = { where: string; sheet: string; dateOrder: string }
+  const fields = (options: Options) => ({ ...placeFields(options.where), ...readingFields(options.sheet, options.dateOrder) })
   const preview = useMutation({
-    mutationFn: ({ chosen, where }: { chosen: File; where: string }) => postFile<WaterLogPreview>('/api/water/preview', chosen, placeFields(where)),
+    mutationFn: ({ chosen, ...options }: { chosen: File } & Options) => postFile<WaterLogPreview>('/api/water/preview', chosen, fields(options)),
   })
   const save = useMutation({
-    mutationFn: () => postFile<WaterLogImportResult>('/api/water/import', file as File, placeFields(place)),
+    mutationFn: () => postFile<WaterLogImportResult>('/api/water/import', file as File, fields({ where: place, sheet, dateOrder })),
     onSuccess: async (result) => {
       await invalidate()
       const saved = `${result.rows_saved} ${result.rows_saved === 1 ? 'reading' : 'readings'}`
@@ -162,30 +172,40 @@ function ImportCard({ lines, tanks }: { lines: SetupLine[]; tanks: SetupTank[] }
   const choose = (chosen: File | undefined) => {
     if (!chosen) return
     setFile(chosen)
+    setSheet('')
+    setDateOrder('')
     save.reset()
-    preview.mutate({ chosen, where: place })
+    preview.mutate({ chosen, where: place, sheet: '', dateOrder: '' })
   }
   const changePlace = (where: string) => {
     setPlace(where)
-    if (file) preview.mutate({ chosen: file, where })
+    if (file) preview.mutate({ chosen: file, where, sheet, dateOrder })
+  }
+  const changeSheet = (next: string) => {
+    setSheet(next)
+    if (file) preview.mutate({ chosen: file, where: place, sheet: next, dateOrder })
+  }
+  const changeDateOrder = (next: string) => {
+    setDateOrder(next)
+    if (file) preview.mutate({ chosen: file, where: place, sheet, dateOrder: next })
   }
   const ready = preview.data?.rows_ready ?? 0
   return (
     <Card
       title="Import a log"
-      note="A CSV from your water log or spreadsheet. Columns are matched by name: Date, Time, Tank or Line, Temp, Salinity, pH, Omega, DO and Alkalinity. Other number columns keep their own name. Nothing is saved until you press Import."
+      note="A CSV or Excel file from your water log or spreadsheet. Columns are matched by name: Date, Time, Tank or Line, Temp, Salinity, pH, Omega, DO and Alkalinity, or one column per tank such as T1 Temp. Other number columns keep their own name. Nothing is saved until you press Import."
     >
       <div className="flex flex-col gap-4 p-4">
         <div className="grid grid-cols-2 gap-3 max-[660px]:grid-cols-1">
           <Field id="water-file" label="File">
             <span className="flex min-w-0 items-center gap-2">
               <button id="water-file" type="button" className="ghost flex-none max-[660px]:!h-11" onClick={() => input.current?.click()}>
-                Choose a CSV
+                Choose a file
               </button>
               <span className="min-w-0 truncate text-[13px] text-ink-3">{file ? file.name : 'No file chosen'}</span>
             </span>
             <input
-              ref={input} type="file" accept=".csv,.txt,text/csv" hidden
+              ref={input} type="file" accept={SHEET_FILES} hidden
               onChange={(event) => {
                 choose(event.target.files?.[0])
                 event.target.value = ''
@@ -202,7 +222,7 @@ function ImportCard({ lines, tanks }: { lines: SetupLine[]; tanks: SetupTank[] }
 
         {preview.isPending && <p role="status" className="m-0 flex items-center gap-2 text-[13px] text-ink-3"><Spinner />Reading the file…</p>}
         {preview.isError && <p role="alert" className="m-0 text-[13px] text-critical-text">{errorText(preview.error, "Couldn't read that file.")}</p>}
-        {preview.data && !preview.isPending && <Preview preview={preview.data} />}
+        {preview.data && !preview.isPending && <Preview preview={preview.data} onSheet={changeSheet} onDateOrder={changeDateOrder} />}
 
         {preview.data && !preview.isPending && (
           <div className="flex flex-wrap items-center justify-end gap-3">
