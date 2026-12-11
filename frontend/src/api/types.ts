@@ -641,3 +641,82 @@ export interface SetupView {
   tanks: SetupTank[]
   consent: Consent
 }
+
+export interface WaterLogColumn {
+  header: string
+  field: string | null  // null: ignored
+  label: string | null
+  note: string | null
+}
+
+export interface WaterLogProblem {
+  row: number
+  column: string | null
+  message: string
+  kind: 'skipped' | 'left_out' | 'note'
+}
+
+export interface WaterLogValues {
+  temp_c: number | null
+  salinity_ppt: number | null
+  ph: number | null
+  omega_arag: number | null
+  do_mgl: number | null
+  alkalinity_umol_kg: number | null
+  extra: Record<string, number>
+}
+
+export interface WaterLogRow extends WaterLogValues {
+  row: number
+  tank_id: string | null
+  line_id: string | null
+  place_text: string
+  measured_at: string
+  duplicate: boolean
+}
+
+export interface WaterLogSummary {
+  rows_read: number
+  rows_ready: number
+  rows_skipped: number
+  duplicates: number
+  cells_left_out: number
+  problems: WaterLogProblem[]
+  more_problems: number
+  notes: string[]
+}
+
+export interface WaterLogPreview extends WaterLogSummary {
+  columns: WaterLogColumn[]
+  rows: WaterLogRow[]
+}
+
+export interface WaterLogImportResult extends WaterLogSummary {
+  import_id: number | null
+  rows_saved: number
+}
+
+export interface WaterImport {
+  id: number
+  filename: string
+  imported_at: string
+  when_text: string
+  imported_by: string | null
+  rows_read: number
+  rows_saved: number
+  rows_skipped: number
+}
+
+export interface WaterReadingView extends WaterLogValues {
+  id: number
+  tank_id: string | null
+  line_id: string | null
+  place_text: string
+  measured_at: string
+  when_text: string
+  source: 'csv' | 'manual'
+  import_id: number | null
+  created_by: string | null
+  is_example: boolean
+  duplicate?: boolean
+}
