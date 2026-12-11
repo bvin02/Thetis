@@ -14,7 +14,7 @@ import pillow_heif
 
 from app import config
 from app.analysis.engine import analyze, decode_image
-from app.analysis.models import AnalysisResult
+from app.analysis.models import AnalysisResult, Calibration
 from app.analysis.summary import summarize
 
 
@@ -158,15 +158,16 @@ def store_and_analyze(data: bytes, filename: str | None, settings: dict | None =
     return token, meta, result
 
 
-def reanalyze_with_scale(token: str, um_per_px: float, settings: dict | None = None) -> tuple[dict, AnalysisResult]:
-    """Run the analysis again with a scale the user drew by hand."""
+def reanalyze_with_scale(token: str, um_per_px: float, settings: dict | None = None,
+                         calibration: Calibration = "manual") -> tuple[dict, AnalysisResult]:
+    """Run the analysis again with a scale the user drew by hand, or a microscope preset they picked."""
     meta = read_meta(token)
     if meta is None:
         raise FileNotFoundError(token)
     image = cv2.imread(str(image_path(token)), cv2.IMREAD_COLOR)
     if image is None:
         raise FileNotFoundError(token)
-    result = analyze(image, um_per_px=um_per_px, calibration="manual", params=_engine_params(settings))
+    result = analyze(image, um_per_px=um_per_px, calibration=calibration, params=_engine_params(settings))
     meta = meta | _scale_meta(result)
     _write_meta(token, meta)
     return meta, result

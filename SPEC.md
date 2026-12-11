@@ -479,7 +479,8 @@ All numbers above live in `EngineParams` in `config.py`.
    valid they must agree within 5% (average them). Then `um_per_px = grid_square_um / spacing`, converted to
    original px. Works when the grid is within about 1° of the image axes. `grid_square_um` is a hatchery setting
    (1,000 by default), as is the chamber depth below.
-2. **Preset**: `settings.microscope_presets` (name → µm/px).
+2. **Preset**: `settings.microscope_presets` (name → µm/px). With exactly one preset, it's used whenever no grid is
+   in view. With more, the tech picks one on New check.
 3. **Manual**: the user draws a line over a known distance.
 4. **None**: sizes stay in px, and stage and growth are not computed for that check.
 
@@ -816,6 +817,9 @@ Uploads waiting to be saved go to `data/uploads/` and are deleted after 24 h.
 | `POST /batches`, `POST /batches/{id}/close` | Start or close a batch |
 | `POST /analyze` (multipart `file`) | Save the upload and analyze it → `{token, width, height, um_per_px, calibration, photo_volume_ml, detections, summary}` |
 | `GET /samples`, `POST /samples/{name}/analyze` | List and analyze the synthetic photos in `fixtures/slides` and `fixtures/demo` |
+| `POST /analyze/{token}/scale` | `{um_per_px}` drawn by hand, or `{preset}` by name → the photo analyzed again with that scale (a grid in view still wins) |
+| `GET /settings`, `PATCH /settings` | The hatchery's `show_doses`, `grid_square_um`, `chamber_depth_mm` and microscope presets; PATCH changes the first three |
+| `PUT /settings/presets/{name}`, `DELETE /settings/presets/{name}` | `{um_per_px}`: save, replace or delete a microscope preset |
 | `POST /summarize` | `{detections, um_per_px, photo_volume_ml, sample}` → summary and estimate (used live while correcting) |
 | `POST /checks` | `{tank_id, sampled_at, photos:[{token, detections}], sample:{bucket_l, concentration}, water, notes}` → `{check_id, level, pattern, new_decisions}` |
 | `GET /checks`, `GET /checks/{id}` | List (filters: tank, room); one check with photos, detections and snapshot |
