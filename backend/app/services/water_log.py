@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from sqlmodel import Session, or_, select
 
@@ -24,6 +24,7 @@ from app.services.world import settings_for
 VALUE_KEYS = ("temp_c", "salinity_ppt", "ph", "omega_arag", "do_mgl", "alkalinity_umol_kg")
 LABELS = {
     "datetime": "Date and time", "date": "Date", "time": "Time", "tank": "Tank", "line": "Line", "place": "Tank or line",
+    "year": "Year", "month": "Month", "day": "Day", "doy": "Day of year",
     "temp_c": "Temperature °C", "salinity_ppt": "Salinity ppt", "ph": "pH", "omega_arag": "Ω aragonite",
     "do_mgl": "Oxygen mg/L", "alkalinity_umol_kg": "Alkalinity µmol/kg",
 }
@@ -35,7 +36,22 @@ PLAUSIBLE = {
 MAX_PROBLEMS = 200
 EXTRA_KEY_MAX_CHARS = 40
 _NAME_WORDS = {"id", "no", "num", "number", "name", "code"}
-_WHEN_WHERE = {"datetime", "date", "time", "tank", "line", "place"}
+_WHEN_WHERE = {"datetime", "date", "time", "tank", "line", "place", "year", "month", "day", "doy"}
+# A time zone named in a date or time header: "time (UTC)", "Date Time GMT"
+_UTC_WORDS = {"utc", "gmt", "z"}
+# Quality-control flag columns, as sensor and archive files add beside each reading ("temp_qc", "pH flag")
+_QC_WORDS = {"qc", "flag", "flags", "qartod", "qf"}
+_QC_EXTRA_WORDS = {"agg", "primary", "secondary", "summary", "code"}
+# QARTOD (1 pass, 2 not evaluated, 3 suspect, 4 fail, 9 missing) and WOCE (2 good, 3 questionable, 4 bad, 9 missing)
+# agree on these, so a flag column holding only them can be used whichever it is
+QC_KNOWN = {1, 2, 3, 4, 9}
+QC_BAD = {4, 9}
+QC_SUSPECT = 3
+# Not readings: where a station is, or which one
+_POSITION_WORDS = {"lat", "latitude", "lon", "long", "longitude"}
+_STATION_WORDS = {"station", "site", "platform", "buoy", "sensor", "instrument", "serial"}
+# A spread, not a reading: "Temp std dev", "Sal SD"
+_SPREAD_WORDS = {"std", "sd", "stdev", "stddev", "dev", "error", "err", "se", "sem", "var", "variance"}
 # "T1 temp", "Tank 3 pH", "L2 pH", "pH (Line 1)": a wide log's column for one place
 _PLACE_IN_HEADER = re.compile(r"(?i)(?<![a-z0-9])((?:tank|line|intake|inlet|t|l)\s*[-#]?\s*\d{1,3}[a-z]?)(?![a-z0-9])")
 _SLOT_IN_HEADER = re.compile(r"(?i)(?<![a-z0-9])(a\.?m\.?|p\.?m\.?|morning|afternoon|evening)(?![a-z0-9])")
@@ -62,10 +78,15 @@ class Column:
     line_id: str | None = None
     slot: str | None = None  # am | pm
     decimal_comma: bool = True
+    # A reading column and the column of quality flags for it point at each other
+    qc: Column | None = field(default=None, repr=False, compare=False)
+    qc_for: Column | None = field(default=None, repr=False, compare=False)
 
     def label(self, line_names: dict[str, str]) -> str | None:
         if self.field is None:
             return None
+        if self.qc_for is not None:
+            return f"Quality flags for {self.qc_for.label(line_names)}"
         label = LABELS.get(self.field, self.extra_key)
         if self.tank_id or self.line_id:
             label += f" at {_place_text(self.tank_id, self.line_id, line_names)}"
@@ -90,13 +111,24 @@ def field_for(header: str) -> tuple[str | None, bool]:
     words = set(tokens)
     if not tokens:
         return None, False
-    if words == {"date", "time"} or tokens in (["datetime"], ["timestamp"], ["time", "stamp"], ["date", "and", "time"],
-                                                ["sampled", "at"], ["measured", "at"]):
+    if words & _QC_WORDS:
+        return "qc", False
+    when = [t for t in tokens if t not in _UTC_WORDS] or tokens  # "time (UTC)" is a time
+    if set(when) == {"date", "time"} or when in (["datetime"], ["timestamp"], ["time", "stamp"], ["date", "and", "time"],
+                                                 ["sampled", "at"], ["measured", "at"]):
         return "datetime", False
-    if tokens in (["date"], ["day"], ["sample", "date"], ["log", "date"]):
+    if when in (["date"], ["day"], ["sample", "date"], ["log", "date"]):
         return "date", False
-    if tokens in (["time"], ["sample", "time"], ["time", "of", "day"]):
+    if when in (["time"], ["sample", "time"], ["time", "of", "day"]):
         return "time", False
+    if tokens in (["year"], ["yr"], ["yyyy"]):
+        return "year", False
+    if tokens in (["month"], ["mon"], ["mo"]):
+        return "month", False
+    if tokens in (["julian", "day"], ["doy"], ["day", "of", "year"], ["yday"], ["jday"], ["julian"]):
+        return "doy", False
+    if words & _POSITION_WORDS or (tokens[0] in _STATION_WORDS and set(tokens[1:]) <= _NAME_WORDS):
+        return "position", False
     if tokens[0] == "tank" and set(tokens[1:]) <= _NAME_WORDS:
         return ("place", False) if tokens[1:] == ["line"] else ("tank", False)
     if words == {"tank", "line"} or tokens in (["place"], ["location"]):
@@ -104,22 +136,24 @@ def field_for(header: str) -> tuple[str | None, bool]:
     rest = tokens[1:] if tokens[0] in ("seawater", "sw") else tokens
     if rest and rest[0] in ("line", "intake", "inlet") and set(rest[1:]) <= _NAME_WORDS:
         return "line", False
-    if words & {"air", "calcite"}:
+    if words & {"air", "calcite", "cal", "calc"} or words & _SPREAD_WORDS:
         return None, False
     if words & {"temp", "temperature", "tempc", "tempf", "celsius", "fahrenheit"} or tokens in (
             ["deg", "c"], ["deg", "f"], ["degc"], ["degf"], ["c"], ["f"]):
         return "temp_c", bool(words & {"f", "degf", "tempf", "fahrenheit"})
     if words & {"sal", "salinity", "ppt", "psu"}:
         return "salinity_ppt", False
-    if tokens[0] == "ph":
-        return "ph", False
+    if tokens[0] in ("ph", "pht", "phtot", "phnbs", "phsws") or (
+            "ph" in words and words & {"water", "seawater", "sw", "total", "scale", "reported"} and "mv" not in words):
+        # "pH (NBS)", "pHT", "sea_water_ph_reported_on_total_scale"; never "pH mV", an electrode's raw voltage
+        return ("ph", False) if "mv" not in words else (None, False)
     if any(t.startswith("omega") for t in tokens) or words & {"arag", "aragonite"}:
         return "omega_arag", False
     if tokens[0] in ("do", "o2", "oxygen") or words >= {"dissolved", "oxygen"} or words >= {"dissolved", "o2"}:
         if "%" in header or words & {"sat", "saturation", "pct", "percent", "umol", "um", "ml"}:
             return None, False
         return "do_mgl", False
-    if words & {"alk", "alkalinity", "ta"}:
+    if words & {"alk", "alkalinity", "ta"} or tokens[0] == "at":  # "AT (µmol/kg)", as PANGAEA writes it
         if words & {"mg", "mgl", "caco3", "ppm", "meq", "dkh"}:
             return None, False
         return "alkalinity_umol_kg", False
@@ -284,6 +318,12 @@ def _columns(headers: list[str], body: list[list[str]], places: Places, delimite
         cells = [row[index] for row in body if index < len(row)]
         column.decimal_comma = sheets.column_decimal_comma(cells, delimiter)
         kind, fahrenheit = field_for(name)
+        if kind == "position":
+            column.note = "Says where the samples were taken, not what was measured, so it was ignored."
+            continue
+        if kind == "qc":
+            column.field = "qc"  # paired with its readings below, once every column is known
+            continue
         if kind not in _WHEN_WHERE:
             measured, place, slot = _split_header(name)
             if place or slot:
@@ -323,7 +363,38 @@ def _columns(headers: list[str], body: list[list[str]], places: Places, delimite
         if column.field in (*VALUE_KEYS, "extra") and column.decimal_comma and any(
                 re.search(r"\d,\d", c) for c in cells):
             column.note = " ".join(filter(None, [column.note, "Decimal commas read as points."]))
+    for column in columns:
+        if column.field == "qc":
+            _pair_flags(column, columns, [row[column.index] for row in body if column.index < len(row)])
     return columns
+
+
+def _flag_words(header: str) -> list[str]:
+    return [t for t in _tokens(header) if t not in _QC_WORDS | _QC_EXTRA_WORDS]
+
+
+def _pair_flags(flags: Column, columns: list[Column], cells: list[str]) -> None:
+    """Match "temp_qc" to "temp (°C)", and use it only when it holds the flags QARTOD and WOCE share."""
+    name = _flag_words(flags.header)
+    readings = [c for c in columns if c.field in (*VALUE_KEYS, "extra") and c.qc is None]
+    exact = [c for c in readings if _tokens(c.header) == name]
+    begins = [c for c in readings if name and _tokens(c.header)[: len(name)] == name]
+    target = exact[0] if len(exact) == 1 else begins[0] if len(begins) == 1 else None
+    flags.field = None
+    if target is None:
+        flags.note = "Quality flags for a column it couldn't match, so they weren't used."
+        return
+    for cell in cells:
+        try:
+            value = sheets.read_number(cell).value
+        except ValueError:
+            value = -1.0
+        if value is not None and value not in QC_KNOWN:
+            flags.note = (f"Quality flags for {target.header}, but not the usual 1 to 4 and 9 (such as "
+                          f"{cell.strip()!r}), so they weren't used.")
+            return
+    flags.field, flags.qc_for, target.qc = "qc", target, flags
+    flags.note = "A value flagged 4 (failed) or 9 (missing) is left out; one flagged 3 (suspect) is kept."
 
 
 def _limits(key: str, cfg: dict) -> tuple[float, float]:
@@ -359,6 +430,37 @@ def _is_header(cells: list[str]) -> bool:
     return len(kinds) >= 2 and any(k in ("datetime", "date") for k in kinds)
 
 
+def _is_sensor_header(cells: list[str]) -> bool:
+    """A logger's or data archive's header, tried when no row names a date: a "time" column that holds the whole
+    timestamp (ERDDAP), or the year beside the day of the year. It must also name a reading."""
+    kinds = {field_for(c)[0] for c in cells if c.strip()}
+    return bool(kinds & set(VALUE_KEYS)) and ("time" in kinds or {"year", "doy"} <= kinds)
+
+
+def _says_utc(column: Column | None) -> bool:
+    return column is not None and bool(set(_tokens(column.header)) & _UTC_WORDS)
+
+
+def _full_timestamps(cells: list[str]) -> bool:
+    """Whether a column called "time" holds dates too, as "2018-07-01T00:20:00Z"."""
+    filled = [c for c in cells if c.strip()][: config.SHEET_SNIFF_LINES]
+    dated = 0
+    for text in filled:
+        try:
+            when = sheets.read_datetime(text)
+        except MissingYear:
+            when = None
+        dated += when is not None
+    return bool(filled) and dated * 2 > len(filled)
+
+
+def _whole_number(text: str) -> int | None:
+    value = sheets.read_number(text).value
+    if value is None or value != int(value):
+        raise ValueError(text)
+    return int(value)
+
+
 def parse_log(data: bytes, session: Session, *, tank_id: str | None = None, line_id: str | None = None,
               now: datetime | None = None, filename: str | None = None, sheet: str | None = None,
               date_order: str | None = None) -> Parsed:
@@ -373,6 +475,8 @@ def parse_log(data: bytes, session: Session, *, tank_id: str | None = None, line
 
     places = Places(session)
     header = sheets.find_header(records, _is_header, is_group=lambda text: _place_label(text, places))
+    if header is None:
+        header = sheets.find_header(records, _is_sensor_header)
     if header is None:
         raise WaterLogError("Couldn't find a header row with a Date column. A row near the top should name the columns.")
     body = records[header.body_start:]
@@ -403,19 +507,55 @@ def parse_log(data: bytes, session: Session, *, tank_id: str | None = None, line
             column.field, column.note = None, "Doesn't say which tank or line, so it was ignored. Pick one above to use it."
         readings = [c for c in readings if c.field]
 
+    # A data archive splits the date into year, month and day columns, or gives the day of the year
+    parts = None
+    day_column = by_field.get("date")
+    if "datetime" not in by_field and "year" in by_field:
+        is_day = day_column is not None and [t for t in _tokens(day_column.header) if t not in _UTC_WORDS] == ["day"]
+        if "month" in by_field and is_day:
+            parts = "ymd"
+            day_column.field = "day"
+            by_field["day"] = by_field.pop("date")
+        elif "doy" in by_field and day_column is None:
+            parts = "doy"
+    used = {"ymd": {"year", "month"}, "doy": {"year", "doy"}}.get(parts or "", set())
+    for kind in ("year", "month", "doy"):
+        unused = by_field.get(kind)
+        if unused is not None and kind not in used:
+            unused.field = None
+            unused.note = ("Not needed: the year, month and day columns give the date." if parts else
+                           "Gives only part of the date, so it was ignored.")
+            del by_field[kind]
+    # ERDDAP calls its timestamp column "time"
+    clock_column = by_field.get("time")
+    if parts is None and "datetime" not in by_field and "date" not in by_field and clock_column is not None and (
+            _full_timestamps([cells[clock_column.index] for _, cells in body if clock_column.index < len(cells)])):
+        clock_column.field = "datetime"
+        by_field["datetime"] = by_field.pop("time")
+
     date_column = by_field.get("datetime") or by_field.get("date")
-    if date_column is None:
+    if date_column is None and parts is None:
         raise WaterLogError("Couldn't find a header row with a Date column. A row near the top should name the columns.")
-    date_cells = [cells[date_column.index] for _, cells in body if date_column.index < len(cells)]
+    date_cells = [] if parts else [cells[date_column.index] for _, cells in body if date_column.index < len(cells)]
     try:
-        dates = sheets.detect_order(date_cells, date_order)
+        dates = sheets.detect_order(date_cells, None if parts else date_order)
     except SheetError as error:
         raise WaterLogError(str(error)) from None
     titles = [c for n, cells in records if n in header.before for c in cells]
     year = sheets.season_year([*titles, table.sheet or "", filename or ""]) or sheets.full_date_year(date_cells)
+    utc = _says_utc(date_column) or _says_utc(by_field.get("time"))
 
     parsed = Parsed(columns=columns, source=table.view(header), dates=dates)
     parsed.notes.extend(sheets.header_notes(header))
+    if parts == "ymd":
+        parsed.notes.append("Dates are put together from the year, month and day columns.")
+    elif parts == "doy":
+        parsed.notes.append("Dates are put together from the year and the day of the year (1 is January 1)"
+                            + ("." if "time" in by_field else ", and its fraction gives the time."))
+    if utc:
+        zone = datetime.now().astimezone().tzname()
+        parsed.notes.append(f"Times are in UTC, as the header says, and are saved in this computer's time ({zone}).")
+    tally: dict[str, int] = {"missing": 0, "suspect": 0}
     groups: dict[tuple, list[Column]] = {}
     for column in readings:
         groups.setdefault((column.tank_id, column.line_id, column.slot), []).append(column)
@@ -423,7 +563,7 @@ def parse_log(data: bytes, session: Session, *, tank_id: str | None = None, line
     if any(c.slot for c in readings):
         parsed.notes.append(f"AM and PM columns are saved at {slot_times['am']:%H:%M} and {slot_times['pm']:%H:%M} "
                             "on their date.")
-    if "time" not in by_field and "datetime" not in by_field and any(not c.slot for c in readings):
+    if "time" not in by_field and "datetime" not in by_field and parts != "doy" and any(not c.slot for c in readings):
         parsed.notes.append("There's no time column, so readings are saved at 00:00 on their date.")
 
     def cell(row: list[str], kind: str) -> str:
@@ -439,15 +579,22 @@ def parse_log(data: bytes, session: Session, *, tank_id: str | None = None, line
 
         # When
         when_text = cell(cells, "datetime") or cell(cells, "date")
-        try:
-            when = sheets.read_datetime(when_text, dates.order, year) if when_text else None
-        except MissingYear:
-            problem(f"{when_text!r} has no year, and the file doesn't say which season it is. Add the year, or a title "
-                    "such as '2026 season' above the header.", LABELS["date"])
-            continue
-        if when is None:
-            problem(f"Couldn't read the date {when_text!r}." if when_text else "No date.", LABELS["date"])
-            continue
+        if parts:
+            when = _composed_date(parts, cell(cells, "year"), cell(cells, "month"), cell(cells, "day"),
+                                  cell(cells, "doy"), with_clock="time" not in by_field)
+            if isinstance(when, str):
+                problem(when, LABELS["date"])
+                continue
+        else:
+            try:
+                when = sheets.read_datetime(when_text, dates.order, year) if when_text else None
+            except MissingYear:
+                problem(f"{when_text!r} has no year, and the file doesn't say which season it is. Add the year, or a "
+                        "title such as '2026 season' above the header.", LABELS["date"])
+                continue
+            if when is None:
+                problem(f"Couldn't read the date {when_text!r}." if when_text else "No date.", LABELS["date"])
+                continue
         day, clock = when
         time_text = cell(cells, "time")
         if time_text:
@@ -484,10 +631,13 @@ def parse_log(data: bytes, session: Session, *, tank_id: str | None = None, line
 
         # What, for each place and time the row holds a reading for
         saved = future = False
+        shift = utc and clock is not None and not re.search(r"(?:Z|[+-]\d\d:?\d\d)$", when_text)
         for (group_tank, group_line, slot), group in groups.items():
             at = slot_times[slot] if slot else clock
             measured_at = datetime.combine(day, at or time(0, 0))
-            values, extra = _read_values(group, cells, cfg, problem)
+            if shift and not slot:
+                measured_at = measured_at.replace(tzinfo=UTC).astimezone().replace(tzinfo=None)
+            values, extra = _read_values(group, cells, cfg, problem, tally)
             if not values and not extra:
                 continue
             if measured_at - now > tolerance:
@@ -503,13 +653,49 @@ def parse_log(data: bytes, session: Session, *, tank_id: str | None = None, line
         elif not saved:
             problem("No readings in this row.")
 
+    if missing := tally["missing"]:
+        parsed.notes.append(f"{missing:,} {'cell' if missing == 1 else 'cells'} held a missing-value code such as -999 "
+                            "or -9999, read as no reading.")
+    if suspect := tally["suspect"]:
+        parsed.notes.append("1 value the file flags 3 (suspect) was kept." if suspect == 1 else
+                            f"{suspect:,} values the file flags 3 (suspect) were kept.")
     _mark_duplicates(parsed, session)
     return parsed
 
 
-def _read_values(columns: list[Column], cells: list[str], cfg: dict, problem) -> tuple[dict, dict]:
+def _composed_date(parts: str, year_text: str, month_text: str, day_text: str, doy_text: str, *,
+                   with_clock: bool) -> tuple[date, time | None] | str:
+    """The date from a year, month and day column, or from a year and day-of-year column, or why it can't be read."""
+    try:
+        year = _whole_number(year_text)
+        if parts == "ymd":
+            month, day = _whole_number(month_text), _whole_number(day_text)
+            if year is None or month is None or day is None:
+                return "No date: the year, month or day is empty."
+            return date(year, month, day), None
+        doy = sheets.read_number(doy_text).value
+        if year is None or doy is None:
+            return "No date: the year or the day of the year is empty."
+        if not 1 <= doy < 367:
+            raise ValueError(doy_text)
+        start = datetime(year, 1, 1) + timedelta(days=doy - 1)
+        if start.year != year:
+            raise ValueError(doy_text)
+        if not with_clock:
+            return start.date(), None
+        at = (start + timedelta(microseconds=500_000)).replace(microsecond=0)  # to the nearest second
+        return (at.date(), at.time()) if at.date() == start.date() else (start.date(), time(23, 59, 59))
+    except (ValueError, OverflowError):
+        if parts == "ymd":
+            return f"Couldn't read the date from year {year_text!r}, month {month_text!r} and day {day_text!r}."
+        return f"Couldn't read the date from year {year_text!r} and day of the year {doy_text!r}."
+
+
+def _read_values(columns: list[Column], cells: list[str], cfg: dict, problem,
+                 tally: dict[str, int] | None = None) -> tuple[dict, dict]:
     values: dict[str, float] = {}
     extra: dict[str, float] = {}
+    tally = tally if tally is not None else {"missing": 0, "suspect": 0}
     for column in columns:
         text = cells[column.index].strip() if column.index < len(cells) else ""
         try:
@@ -517,8 +703,19 @@ def _read_values(columns: list[Column], cells: list[str], cfg: dict, problem) ->
         except ValueError:
             problem(f"{text!r} isn't a number, so it was left out.", column.header, "left_out")
             continue
+        if number.flag == "missing":
+            tally["missing"] += 1
         if number.value is None:
             continue
+        if column.qc is not None:
+            flag_text = cells[column.qc.index].strip() if column.qc.index < len(cells) else ""
+            flag = sheets.read_number(flag_text).value if flag_text else None
+            if flag in QC_BAD:
+                problem(f"{text!r} is flagged {int(flag)} ({'missing' if flag == 9 else 'failed'}) in "
+                        f"{column.qc.header}, so it was left out.", column.header, "left_out")
+                continue
+            if flag == QC_SUSPECT:
+                tally["suspect"] += 1
         value = number.value
         if column.field == "extra":
             extra[column.extra_key] = value

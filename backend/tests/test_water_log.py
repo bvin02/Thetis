@@ -1,7 +1,7 @@
 """The water log: CSV import with a preview, manual readings, undo, and readings counting in the rules."""
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -542,3 +542,137 @@ def test_the_access_gate_covers_the_water_log(client, monkeypatch):
         assert response.json() == {"detail": "Sign in with the access code."}
     monkeypatch.delenv("THETIS_ACCESS_CODE")
     assert _readings() == []
+
+
+# ---------------------------------------------------------------- logger and data-archive files
+# Shaped like the public files hatchery intake water is published in: ERDDAP CSVs (a "time" column in UTC, a row of
+# UDUNITS under the header, NaN or -9999 for no reading, QARTOD flag columns) and BCO-DMO CSVs (year, month and day
+# in their own columns, times as HHMM with decimal minutes, "nd" for no data). The values are made up.
+
+ERDDAP_LOG = b"""time,latitude,longitude,z,omega_aragonite,sea_water_practical_salinity,total_alkalinity_ta,\
+sea_water_temperature,pco2,sea_water_ph_reported_on_total_scale
+UTC,degrees_north,degrees_east,m,1,1e-3,,degree_Celsius,microatm,1
+2018-07-01T00:20:00Z,60.0992,-149.4428,0.0,1.52,29.8,2010.5,12.1,412.3,8.02
+2018-07-01T01:20:00Z,60.0992,-149.4428,0.0,NaN,NaN,NaN,11.9,NaN,NaN
+2018-07-01T02:20:00Z,60.0992,-149.4428,0.0,-9999,29.6,-9999,11.8,-9999,-9999
+"""
+
+
+@pytest.mark.parametrize(("header", "expected"), [
+    ("sea_water_ph_reported_on_total_scale", "ph"), ("pHT", "ph"), ("pH_tot", "ph"), ("pH mV", None),
+    ("Omega Arg", "omega_arag"), ("Omega Cal", None), ("Temp std dev (±)", None), ("Sal SD", None),
+    ("AT (µmol/kg)", "alkalinity_umol_kg"), ("sea_water_practical_salinity", "salinity_ppt"),
+    ("time (UTC)", "time"), ("Date Time (GMT)", "datetime"), ("year", "year"), ("month", "month"),
+    ("julian_day", "doy"), ("latitude (degrees_north)", "position"), ("station_id", "position"),
+    ("sea_water_temperature_qc_agg", "qc"), ("pH flag", "qc"),
+])
+def test_archive_header_variants(header, expected):
+    assert field_for(header)[0] == expected
+
+
+def test_an_erddap_csv_with_a_units_row_utc_times_and_missing_codes(client):
+    result = _upload(client, "preview", ERDDAP_LOG, line_id="L1").json()
+    assert result["source"]["units_row"] == 2
+    fields = {c["header"]: c["field"] for c in result["columns"]}
+    assert fields["time (UTC)"] == "datetime"
+    assert fields["latitude (degrees_north)"] is None and fields["longitude (degrees_east)"] is None
+    assert fields["sea_water_ph_reported_on_total_scale"] == "ph"
+    assert fields["pco2 (microatm)"] == "extra"
+    assert result["rows_ready"] == 3 and result["rows_skipped"] == 0 and result["cells_left_out"] == 0
+    first, _, last = result["rows"]
+    local = datetime(2018, 7, 1, 0, 20, tzinfo=UTC).astimezone().replace(tzinfo=None)  # the app keeps local times
+    assert first["measured_at"] == local.isoformat()
+    assert (first["ph"], first["omega_arag"], first["extra"]["pco2_microatm"]) == (8.02, 1.52, 412.3)
+    # -9999 is no reading: never a pH out of range, and never saved as a pCO2 of -9999
+    assert last["ph"] is None and last["omega_arag"] is None and "pco2_microatm" not in last["extra"]
+    assert last["salinity_ppt"] == 29.6
+    assert "4 cells held a missing-value code such as -999 or -9999, read as no reading." in result["notes"]
+
+    saved = _upload(client, "import", ERDDAP_LOG, line_id="L1").json()
+    assert saved["rows_saved"] == 3
+    assert all(-9999 not in (r.extra or {}).values() for r in _readings() if r.line_id == "L1")
+
+
+def test_utc_times_with_no_offset_are_saved_in_local_time(client, monkeypatch):
+    import time as clock
+
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    clock.tzset()
+    try:
+        data = b"Date Time (UTC),Temp (C)\n2018-07-01 12:00,12.1\n2018-07-01T12:00:00Z,12.2\n2018-07-01,12.3\n"
+        result = _upload(client, "preview", data, line_id="L1").json()
+    finally:
+        monkeypatch.delenv("TZ")
+        clock.tzset()
+    # 12:00 UTC is 05:00 in Seattle in July, whether the header or the cell says UTC; a date with no time isn't moved
+    assert [r["measured_at"] for r in result["rows"]] == [
+        "2018-07-01T05:00:00", "2018-07-01T05:00:00", "2018-07-01T00:00:00"]
+    assert any(n.startswith("Times are in UTC, as the header says") for n in result["notes"])
+
+
+def test_a_bco_dmo_file_with_year_month_and_day_columns(client):
+    data = b"""julian_day,month,day,year,time,temp,sal,pH_tot,omega_A
+129.0035,5,9,2009,0005.0,12.31,33.12,7.89,1.62
+129.5104,5,9,2009,1215.5,nd,nd,7.95,1.81
+129.6,5,32,2009,1424.0,13.1,32.9,7.96,1.83
+"""
+    result = _upload(client, "preview", data, line_id="L1").json()
+    fields = {c["header"]: (c["field"], c["note"]) for c in result["columns"]}
+    assert fields["day"][0] == "day" and fields["month"][0] == "month" and fields["year"][0] == "year"
+    assert fields["julian_day"] == (None, "Not needed: the year, month and day columns give the date.")
+    assert "Dates are put together from the year, month and day columns." in result["notes"]
+    assert [(r["measured_at"], r["temp_c"], r["ph"]) for r in result["rows"]] == [
+        ("2009-05-09T00:05:00", 12.31, 7.89), ("2009-05-09T12:15:30", None, 7.95)]
+    assert _problem(result, 4)[0]["message"] == "Couldn't read the date from year '2009', month '5' and day '32'."
+
+
+def test_a_day_of_year_column_gives_the_date_and_its_fraction_the_time(client):
+    data = b"year,doy,temp,sal\n2009,129.0035,12.31,33.12\n2009,129.5,13.05,32.95\n2009,400,13,33\n"
+    result = _upload(client, "preview", data, line_id="L1").json()
+    assert [r["measured_at"] for r in result["rows"]] == ["2009-05-09T00:05:02", "2009-05-09T12:00:00"]
+    assert not any("There's no time column" in n for n in result["notes"])
+    assert _problem(result, 4)[0]["kind"] == "skipped"
+
+
+def test_a_lone_year_or_month_column_beside_a_date_is_ignored_not_saved(client):
+    data = b"Date,Year,Month,Temp\n2026-11-20,2026,11,25.1\n"
+    result = _upload(client, "preview", data, line_id="L1").json()
+    assert result["rows"][0]["extra"] == {} and result["rows"][0]["measured_at"] == "2026-11-20T00:00:00"
+    assert {c["header"]: c["field"] for c in result["columns"]}["Year"] is None
+
+
+def test_quality_flag_columns_leave_out_failed_values(client):
+    data = b"""time,sea_water_temperature,sea_water_temperature_qc_agg,pH,pH_qc,pco2,pco2_flag,sal,sal_flag
+UTC,degree_Celsius,1,1,1,microatm,1,1e-3,1
+2018-07-01T00:20:00Z,12.1,1,8.02,1,412.3,1,29.8,0
+2018-07-01T01:20:00Z,12.0,3,8.01,4,425.0,1,29.7,1
+2018-07-01T02:20:00Z,35.0,4,7.99,2,NaN,9,29.6,1
+"""
+    result = _upload(client, "preview", data, line_id="L1").json()
+    columns = {c["header"]: c for c in result["columns"]}
+    assert columns["pH_qc"]["label"] == "Quality flags for pH"
+    # 0 isn't a QARTOD or WOCE flag, so that column's flags aren't trusted either way
+    assert columns["sal_flag"]["field"] is None and "weren't used" in columns["sal_flag"]["note"]
+    rows = result["rows"]
+    assert [r["temp_c"] for r in rows] == [12.1, 12.0, None]
+    assert [r["ph"] for r in rows] == [8.02, None, 7.99]
+    assert [r["salinity_ppt"] for r in rows] == [29.8, 29.7, 29.6]
+    assert _problem(result, 4)[0]["message"] == "'8.01' is flagged 4 (failed) in pH_qc, so it was left out."
+    assert "1 value the file flags 3 (suspect) was kept." in result["notes"]
+    assert result["cells_left_out"] == 2
+
+
+def test_a_long_logger_file_previews_quickly_and_the_preview_stays_small(client):
+    import time as clock
+
+    lines = [b"time,sea_water_temperature,sea_water_practical_salinity,sea_water_ph_reported_on_total_scale",
+             b"UTC,degree_Celsius,1e-3,1"]
+    start = datetime(2018, 7, 1)
+    for i in range(config.WATER_LOG_MAX_ROWS):
+        at = start + timedelta(minutes=10 * i)
+        lines.append(f"{at:%Y-%m-%dT%H:%M:%SZ},{11 + i % 7 / 10},{29.5 + i % 5 / 10},{7.9 + i % 3 / 100:.2f}".encode())
+    began = clock.perf_counter()
+    result = _upload(client, "preview", b"\n".join(lines), line_id="L1").json()
+    assert clock.perf_counter() - began < 20
+    assert result["rows_ready"] == config.WATER_LOG_MAX_ROWS
+    assert len(result["rows"]) == config.WATER_LOG_PREVIEW_ROWS
