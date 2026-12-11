@@ -244,7 +244,7 @@ class Problem:
     row: int
     column: str | None
     message: str
-    skipped: bool  # True: the row wasn't saved; False: only this cell was left out
+    kind: str  # skipped: the row wasn't saved | left_out: only this cell was | note: saved, worth knowing
 
 
 @dataclass
@@ -275,7 +275,7 @@ class Parsed:
 
     @property
     def skipped_rows(self) -> int:
-        return len({p.row for p in self.problems if p.skipped})
+        return len({p.row for p in self.problems if p.kind == "skipped"})
 
 
 def _signature(tank_id, line_id, measured_at, values, extra) -> tuple:
@@ -420,7 +420,7 @@ def parse_log(data: bytes, session: Session, *, tank_id: str | None = None, line
         parsed.rows_read += 1
 
         def skip(reason: str, column: str | None = None, number=number) -> None:
-            parsed.problems.append(Problem(number, column, reason, skipped=True))
+            parsed.problems.append(Problem(number, column, reason, "skipped"))
 
         # When
         when_text = cell(cells, "datetime") or cell(cells, "date")
@@ -436,7 +436,7 @@ def parse_log(data: bytes, session: Session, *, tank_id: str | None = None, line
                 skip(f"Couldn't read the time {time_text!r}.", LABELS["time"])
                 continue
         if clock is None and ("time" in by_field or "datetime" in by_field):
-            parsed.problems.append(Problem(number, LABELS["time"], "No time, so it's saved at 00:00.", False))
+            parsed.problems.append(Problem(number, LABELS["time"], "No time, so it's saved at 00:00.", "note"))
         measured_at = datetime.combine(day, clock or time(0, 0))
         if measured_at - now > tolerance:
             skip("The date is in the future.", LABELS["date"])
@@ -479,7 +479,7 @@ def parse_log(data: bytes, session: Session, *, tank_id: str | None = None, line
             try:
                 value = parse_number(text)
             except ValueError:
-                parsed.problems.append(Problem(number, column.header, f"{text!r} isn't a number, so it was left out.", False))
+                parsed.problems.append(Problem(number, column.header, f"{text!r} isn't a number, so it was left out.", "left_out"))
                 continue
             if value is None:
                 continue
@@ -490,7 +490,7 @@ def parse_log(data: bytes, session: Session, *, tank_id: str | None = None, line
                 value = round((value - 32) * 5 / 9, 2)
             problem = check_value(column.field, value, cfg)
             if problem:
-                parsed.problems.append(Problem(number, column.header, problem, False))
+                parsed.problems.append(Problem(number, column.header, problem, "left_out"))
                 continue
             values[column.field] = value
         if not values and not extra:
@@ -534,15 +534,16 @@ def _row_view(row: Row, places: Places) -> dict:
 
 
 def _summary(parsed: Parsed) -> dict:
-    problems = sorted(parsed.problems, key=lambda p: (p.row, not p.skipped))
+    order = {"skipped": 0, "left_out": 1, "note": 2}
+    problems = sorted(parsed.problems, key=lambda p: (p.row, order[p.kind]))
     return {
         "rows_read": parsed.rows_read,
         "rows_ready": len(parsed.new_rows),
         "rows_skipped": parsed.skipped_rows,
         "duplicates": sum(1 for r in parsed.rows if r.duplicate),
-        "cells_left_out": sum(1 for p in parsed.problems if not p.skipped),
+        "cells_left_out": sum(1 for p in parsed.problems if p.kind == "left_out"),
         "problems": [
-            {"row": p.row, "column": p.column, "message": p.message, "skipped": p.skipped} for p in problems[:MAX_PROBLEMS]
+            {"row": p.row, "column": p.column, "message": p.message, "kind": p.kind} for p in problems[:MAX_PROBLEMS]
         ],
         "more_problems": max(len(problems) - MAX_PROBLEMS, 0),
         "notes": parsed.notes,
