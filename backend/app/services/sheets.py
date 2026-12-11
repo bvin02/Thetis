@@ -401,8 +401,26 @@ _UNIT_WORDS = {
 }
 
 
+# The units an ERDDAP or other data-archive CSV writes in its second row (UDUNITS names)
+_ARCHIVE_UNIT_WORDS = {
+    "utc", "gmt", "degrees_north", "degrees_east", "degree_north", "degree_east", "degree_celsius", "degree_c",
+    "degrees_celsius", "celsius", "m", "dbar", "microatm", "uatm", "µatm", "μatm", "umol kg-1", "µmol kg-1",
+    "micromol kg-1", "umol/l", "mg l-1", "mg/l", "ml/l", "percent", "pss-78",
+}
+_DIMENSIONLESS = {"1", "1e-3", "0.001"}  # UDUNITS for a ratio such as pH or Ω, and for practical salinity
+
+
 def unit_cell(text: str) -> bool:
-    return _unit(text).lower() in _UNIT_WORDS
+    return _unit(text).lower() in _UNIT_WORDS | _ARCHIVE_UNIT_WORDS
+
+
+def units_row(cells: list[str]) -> bool:
+    """A row of units under the header: every cell a unit or blank, and at least one a unit word. "1" and "1e-3" count
+    only beside a unit word, so a data row of 1s is never taken for one."""
+    filled = [c for c in cells if c.strip()]
+    if not filled or not all(unit_cell(c) or _unit(c).lower() in _DIMENSIONLESS for c in filled):
+        return False
+    return any(unit_cell(c) for c in filled)
 
 
 def _numeric(text: str) -> bool:
@@ -437,10 +455,11 @@ def find_header(records: list[tuple[int, list[str]]], is_header: Callable[[list[
                     before=[n for n, _ in records[:first]], body_start=last + 1)
     if last + 1 < len(records):
         units = records[last + 1][1]
-        if any(u.strip() for u in units) and all(unit_cell(u) for u in units):
+        if units_row(units):
             header.units_row, header.body_start = records[last + 1][0], last + 2
             units = units + [""] * (len(cells) - len(units))
-            header.cells = [f"{h} ({_unit(u)})" if h.strip() and _unit(u) else h for h, u in zip(cells, units, strict=False)]
+            header.cells = [f"{h} ({_unit(u)})" if h.strip() and _unit(u) and _unit(u).lower() not in _DIMENSIONLESS
+                            else h for h, u in zip(cells, units, strict=False)]
     return header
 
 
@@ -534,7 +553,7 @@ def rows_text(rows: list[int]) -> str:
 @dataclass
 class Number:
     value: float | None
-    flag: str | None = None  # below | above | about | marked: the cell said more than its number
+    flag: str | None = None  # below | above | about | marked: the cell said more than its number; missing: a -9999
     unit: str | None = None  # a unit typed after the number, such as "C" or "ppt"
 
     def note(self, text: str) -> str | None:
@@ -598,6 +617,8 @@ def read_number(text: str, *, decimal_comma: bool = True) -> Number:
     if unit and not _UNIT_SUFFIX.fullmatch(unit):
         raise ValueError(text)
     value = to_float(number, decimal_comma)
+    if value in config.SHEET_MISSING_CODES and flag is None and not unit:
+        return Number(None, "missing")
     return Number(value, flag, unit or None)
 
 
@@ -727,6 +748,11 @@ def read_time(text: str) -> time | None:
     raw = re.sub(r"\s+", " ", text.strip().lower().replace(".", ""))
     if not raw:
         return None
+    if match := re.fullmatch(r"(\d{1,2})(\d{2})\.(\d+)", text.strip()):
+        # "1415.5": hours, minutes and decimal minutes, as data archives write a time
+        h, m = int(match[1]), int(match[2])
+        s = min(round(float(f"0.{match[3]}") * 60), 59)
+        return time(h, m, s) if h <= 23 and m <= 59 else None
     if re.fullmatch(r"0?\.\d+", text.strip()):
         seconds = round(float(text) * 86400)
         return (datetime(2000, 1, 1) + timedelta(seconds=seconds)).time() if seconds < 86400 else None

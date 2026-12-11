@@ -257,3 +257,25 @@ def test_date_order_is_read_from_the_file():
     assert (chosen.order, chosen.how) == ("mdy", "chosen")
     with pytest.raises(SheetError, match="mdy, dmy or ymd"):
         sheets.detect_order([], "dym")
+
+
+def test_missing_value_codes_are_no_reading():
+    for text in ("-999", "-9999", "-9999.0", "-99999", "-999.00"):
+        number = sheets.read_number(text)
+        assert (number.value, number.flag) == (None, "missing"), text
+    # Only the codes themselves: a real negative number, or a 9999 that isn't a code, is still a number
+    assert sheets.read_number("-99").value == -99.0
+    assert sheets.read_number("9999").value == 9999.0
+    assert sheets.read_number("-9998").value == -9998.0
+
+
+def test_times_written_with_decimal_minutes():
+    assert sheets.read_time("0005.0") == time(0, 5)
+    assert sheets.read_time("1415.5") == time(14, 15, 30)
+    assert sheets.read_time("2460.0") is None
+
+
+def test_an_erddap_units_row_is_read_as_part_of_the_header():
+    assert sheets.units_row(["UTC", "degrees_north", "1", "1e-3", "", "degree_Celsius", "microatm"])
+    assert not sheets.units_row(["1", "1e-3", "1"])  # numbers alone could be a row of data
+    assert not sheets.units_row(["2018-07-01T00:20:00Z", "12.1", "1"])

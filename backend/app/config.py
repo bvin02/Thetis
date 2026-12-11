@@ -92,6 +92,9 @@ SHEET_MAX_COLUMNS = 500
 SHEET_XLSX_MAX_UNPACKED_BYTES = 60 * 1024 * 1024  # a small .xlsx can unpack into a huge one
 SHEET_SERIAL_MIN = 20000  # a bare number in a date column is read as Excel's day count only in this range (1954 to 2119)
 SHEET_SERIAL_MAX = 80000
+# Numbers loggers and data archives write for "no reading" (BCO-DMO, NCEI and ERDDAP files use -999 or -9999). No
+# water reading or count is ever one of these, so a cell holding exactly one is left empty.
+SHEET_MISSING_CODES = (-999.0, -9999.0, -99999.0)
 # Past-season run sheets and the good-versus-bad comparison (rules/compare.py)
 RUN_SHEET_MAX_BYTES = 2 * 1024 * 1024
 RUN_SHEET_MAX_ROWS = 5000
