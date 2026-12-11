@@ -52,7 +52,22 @@ class Tank(SQLModel, table=True):
     is_example: bool = False
 
 
+class RunImport(SQLModel, table=True):
+    """One past-season run spreadsheet imported. Undoing it deletes the runs it saved and the tanks it made."""
+    __tablename__ = "run_import"
+    id: int | None = Field(default=None, primary_key=True)
+    filename: str = ""
+    imported_at: NaiveDatetime
+    imported_by: str | None = None
+    rows_read: int = 0
+    rows_saved: int = 0
+    rows_skipped: int = 0
+    created_tanks: list | None = _json_field()
+    created_rooms: list | None = _json_field()
+
+
 class Batch(SQLModel, table=True):
+    """A larval run, from spawn to its end. Past runs carry the hatchery's own record of how they went."""
     __tablename__ = "batch"
     id: int | None = Field(default=None, primary_key=True)
     code: str = Field(index=True)
@@ -64,7 +79,40 @@ class Batch(SQLModel, table=True):
     outcome: str | None = None  # moved_to_setting | harvested | crashed | discarded
     closed_on: date | None = None
     note: str | None = None
+    # The run record. stocked is 0 for an imported run whose sheet didn't say.
+    broodstock_source: str | None = None
+    set_count: int | None = None  # larvae set, or eyed, at the end
+    result: str | None = None  # good | poor | crashed: the hatchery's own call. None reads from outcome.
+    crash_day: int | None = None  # days from spawn
+    extra: dict | None = _json_field()  # other named columns from a run sheet, numbers or text
+    import_id: int | None = Field(default=None, foreign_key="run_import.id", index=True)
     is_example: bool = False
+
+
+class AlgaeFeed(SQLModel, table=True):
+    """Algae fed to a run. An imported sheet's free-text feed column becomes one row with no date."""
+    __tablename__ = "algae_feed"
+    id: int | None = Field(default=None, primary_key=True)
+    batch_id: int = Field(foreign_key="batch.id", index=True)
+    fed_on: date | None = None
+    species_or_strain: str
+    culture_batch: str | None = None
+    amount: str | None = None  # number and unit as written, such as "40 L" or "80k cells/mL"
+    note: str | None = None
+    created_by: str | None = None
+
+
+class LabResult(SQLModel, table=True):
+    """A lab test on a run's water or larvae, with its result as the lab wrote it."""
+    __tablename__ = "lab_result"
+    id: int | None = Field(default=None, primary_key=True)
+    batch_id: int = Field(foreign_key="batch.id", index=True)
+    sampled_on: date
+    test: str
+    result: str
+    lab: str | None = None
+    note: str | None = None
+    created_by: str | None = None
 
 
 class Check(SQLModel, table=True):

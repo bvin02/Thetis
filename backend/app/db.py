@@ -28,6 +28,12 @@ def get_engine() -> Engine:
 # existing one, so init_db adds these with ALTER TABLE. Each must be nullable, so old rows read as NULL.
 ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("photo", "consent_id", "INTEGER REFERENCES data_consent (id)"),
+    ("batch", "broodstock_source", "VARCHAR"),
+    ("batch", "set_count", "INTEGER"),
+    ("batch", "result", "VARCHAR"),
+    ("batch", "crash_day", "INTEGER"),
+    ("batch", "extra", "JSON"),
+    ("batch", "import_id", "INTEGER REFERENCES run_import (id)"),
 ]
 
 
