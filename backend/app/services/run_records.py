@@ -227,6 +227,9 @@ def comparison_inputs(session: Session, today: date | None = None) -> tuple[list
         feeds[feed.batch_id].append(feed.species_or_strain)
 
     closed = [b for b in session.exec(select(models.Batch).order_by(models.Batch.spawn_date)) if b.status == "closed"]
+    # Example runs are made up: once the hatchery has finished runs of its own, they must not sway its comparison
+    if any(not b.is_example for b in closed):
+        closed = [b for b in closed if not b.is_example]
     built: list[tuple[models.Batch, str, dict[str, float], dict[str, str]]] = []
     extra_kinds: dict[str, set[str]] = defaultdict(set)
     no_result = 0

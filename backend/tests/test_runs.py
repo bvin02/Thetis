@@ -244,8 +244,8 @@ def test_result_defaults_from_outcome():
 def test_the_example_season_shows_bad_runs_ran_warmer(client):
     _upload(client, "import", EXAMPLE.read_bytes())
     result = client.get("/api/runs/compare").json()
-    # The 30 imported runs, and the example hatchery's one finished batch (moved to setting, so good)
-    assert (result["n_good"], result["n_poor"], result["n_crashed"]) == (18, 7, 6) and result["enough_runs"]
+    # The 30 imported runs only: the example hatchery's finished batch is left out once real runs exist
+    assert (result["n_good"], result["n_poor"], result["n_crashed"]) == (17, 7, 6) and result["enough_runs"]
     temp = _factor(result, "extra:avg_temp_c")
     assert temp["label"] == "Avg temp °C" and temp["n_good"] == 17 and temp["n_bad"] == 13
     assert (temp["median_good_text"], temp["median_bad_text"]) == ("24.9", "25.3")  # a modest gap, as made up
@@ -265,7 +265,7 @@ def test_a_six_run_subset_is_too_few(client):
     lines = EXAMPLE.read_text().splitlines()
     _upload(client, "import", "\n".join(lines[:8]).encode())
     result = client.get("/api/runs/compare").json()
-    assert (result["n_good"], result["n_bad"]) == (4, 3) and not result["enough_runs"]  # 6 imported and the example's own
+    assert (result["n_good"], result["n_bad"]) == (3, 3) and not result["enough_runs"]
     assert "too few runs to call any pattern" in result["notes"][0]
 
 
@@ -367,3 +367,12 @@ def _no_pathogen_on_pages(client: TestClient) -> None:
     for text in (*risk_words, floor["summary"], tank["title"], tank["chip"], str(tank["reason"])):
         lowered = text.lower()
         assert "outbreak" not in lowered and "vibrio" not in lowered and "bacterial pattern" not in lowered, text[:200]
+
+
+def test_example_runs_stay_out_once_the_hatchery_has_its_own(client):
+    before = client.get("/api/runs/compare").json()
+    assert before["n_good"] + before["n_bad"] == 1  # only the example's finished batch
+    lines = EXAMPLE.read_text().splitlines()
+    _upload(client, "import", "\n".join(lines[:8]).encode())
+    after = client.get("/api/runs/compare").json()
+    assert after["n_good"] + after["n_bad"] == 6
