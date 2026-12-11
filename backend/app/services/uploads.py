@@ -195,9 +195,9 @@ def analysis_payload(token: str, meta: dict, result: AnalysisResult) -> dict:
 
 # Plain names for the sample menu
 SAMPLE_LABELS = {
-    "t03-today": ("T-03 today", "Bacterial pattern"),
+    "t03-today": ("T-03 today", "Many dead, thin guts"),
     "slide-healthy-umbo": ("Healthy umbo", "Few dead, full guts"),
-    "slide-vibrio-suspect": ("Dead shells, thin guts", "A bacterial pattern"),
+    "slide-vibrio-suspect": ("Dead shells, thin guts", "Dead rising, guts emptying"),
     "slide-low-omega": ("Malformed D-stage", "No grid in view"),
     "slide-d-stage": ("Young D-stage", "Small larvae, two clumps"),
     "slide-eyed": ("Eyed larvae", "Large, no grid in view"),

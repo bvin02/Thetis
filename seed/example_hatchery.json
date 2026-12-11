@@ -17,7 +17,8 @@
   "expected_growth_um_day": 9.0,
   "target_temp_c": 25.0,
   "check_interval_h": 48,
-  "show_doses": true
+  "show_doses": true,
+  "show_pathogen_patterns": true
  },
  "plan": {
   "viewbox": [

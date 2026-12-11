@@ -100,7 +100,7 @@ def _explain_data(tank_id: str, session: Session) -> tuple[dict, dict]:
         "day": state.day(world.now),
         "stocked": state.batch.stocked,
         "level": LEVEL_LABEL[a.level],
-        "pattern": title_for(a),
+        "pattern": title_for(a, world.cfg),
         "forecast": FORECAST[a.level],
         "signals": [{**s.to_json(), "value": _round(s.value), "prev": _round(s.prev)} for s in a.signals],
         "growth_um_day": _round(a.growth_um_day, 1),

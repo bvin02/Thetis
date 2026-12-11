@@ -28,6 +28,7 @@ def test_settings_start_from_the_defaults(client):
     settings = client.get("/api/settings").json()
     assert settings == {
         "show_doses": True,  # the example hatchery turns doses on
+        "show_pathogen_patterns": True,  # and pathogen names, so the demo story reads as it did
         "grid_square_um": config.DEFAULTS["grid_square_um"],
         "chamber_depth_mm": config.DEFAULTS["chamber_depth_mm"],
         "microscope_presets": [],

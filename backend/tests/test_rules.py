@@ -31,6 +31,7 @@ from app.seed import run_seed
 from app.services.world import load_world
 
 CFG = dict(config.DEFAULTS)
+NAMED = {**CFG, "show_pathogen_patterns": True}  # as the example hatchery has it
 T0 = datetime(2026, 10, 20, 12, 0)
 SPAWN = date(2026, 10, 18)
 BATCH = BatchData(spawn_date=SPAWN, stocked=1_000_000)
@@ -326,7 +327,7 @@ def test_titles_and_chips():
     assert title_for(normal) == "Tracking normally"
     assert title_for(_assessed(check(mean_len_um=280.0))) == "Ready to set"
     assert title_for(_assessed(check(mean_len_um=280.0), kind="setting")) == "Setting"
-    assert chip_for("bacterial", "L1", False) == "Bacterial pattern"
+    assert chip_for("bacterial", "L1", False, NAMED) == "Bacterial pattern"
     assert chip_for("corrosive_early", "L2", True) == "On line 2"
     assert chip_for("corrosive_early", "L2", False) == "Corrosive water"
     assert chip_for(None, "L1", False) == ""
@@ -464,7 +465,7 @@ def test_summary_sentences():
     assert summary_for([brief("A", "watch"), brief("B", "watch")], {}, now) == (
         "2 tanks are on watch. Nothing needs action right now."
     )
-    assert summary_for([brief("T-03", "critical", "bacterial")], {}, now) == (
+    assert summary_for([brief("T-03", "critical", "bacterial")], {}, now, NAMED) == (
         "T-03 shows a pattern that matches a bacterial outbreak."
     )
     alert = {"L2": LineAlert("L2", datetime(2026, 10, 31, 8, 0), ("T-04", "T-05"))}
@@ -519,7 +520,7 @@ def test_line_alert_since_is_the_start_of_the_current_run():
 
 def planned(check_values: dict, tank="T-03", line="L1", alert=False):
     result = _assessed(check(**check_values))
-    return [(p.scope, p.action, p.tank_id, p.line_id) for p in actions_for(result, tank, line, alert, CFG)]
+    return [(p.scope, p.action, p.tank_id, p.line_id) for p in actions_for(result, tank, line, alert, NAMED)]
 
 
 def test_actions_per_pattern():

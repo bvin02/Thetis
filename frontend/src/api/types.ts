@@ -374,6 +374,7 @@ export interface MicroscopePreset {
 
 export interface HatcherySettings {
   show_doses: boolean
+  show_pathogen_patterns: boolean
   grid_square_um: number
   chamber_depth_mm: number
   microscope_presets: MicroscopePreset[]

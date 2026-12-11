@@ -92,8 +92,8 @@ def tank_summary(state: TankState, world: World) -> dict:
     stage = _stage_text(state)
     return base | {
         "pattern": a.pattern,
-        "title": title_for(a) if latest else "No checks yet",
-        "chip": chip_for(a.pattern, tank.line_id, state.alert is not None),
+        "title": title_for(a, world.cfg) if latest else "No checks yet",
+        "chip": chip_for(a.pattern, tank.line_id, state.alert is not None, world.cfg),
         "reason": reason_for(a, tank.line_id, state.alert is not None, len(state.checks), world.cfg),
         "batch_id": state.batch.id,
         "batch_code": state.batch.code,
@@ -264,7 +264,7 @@ def build_floor(session: Session) -> dict:
     return build_shell(world, decisions) | {
         "now": world.now.isoformat(),
         "headline": headline_for(briefs),
-        "summary": summary_for(briefs, world.alerts, world.now),
+        "summary": summary_for(briefs, world.alerts, world.now, world.cfg),
         "act_now": [_chip(s, world) for s in act_now],
         "act_label": _urgent_label(critical, risk),
         "monitor": [_chip(s, world) for s in monitor],

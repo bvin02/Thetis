@@ -231,6 +231,9 @@ DEFAULTS: dict = {
     "plant": {"buffer": "sodium_carbonate", "disinfectant": "sodium_hypochlorite"},
     # Buffer doses haven't been tried on real water: no amounts until a hatchery has reviewed them and turns this on
     "show_doses": False,
+    # The image rules can't tell a pathogen from photos. Until a hatchery has checked the pattern against its own lab
+    # results and turns this on, it is described by what was seen and no pathogen-specific step is offered.
+    "show_pathogen_patterns": False,
     # Advisor: buffering
     "buffer_target_omega": 3.0,
     "assumed_alkalinity_umol_kg_at_35": 2300.0,  # used only when one of pH and Ω is missing

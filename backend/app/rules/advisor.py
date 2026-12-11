@@ -14,7 +14,7 @@ from app.rules.facts import Forecast, Pace, TankFacts, batch_loss_per_day, elaps
 from app.rules.series import BatchData as _BatchData
 from app.rules.series import CheckData, rates_at
 from app.rules.signals import SEVERITY_RANK
-from app.rules.text import FORECAST, PATTERN_TITLE, fmt_count, fmt_pct, fmt_trim, round_half_up
+from app.rules.text import FORECAST, fmt_count, fmt_pct, fmt_trim, pattern_text, round_half_up
 
 SOURCE_BARTON = "Barton et al. 2015, Oceanography 28(2)"
 SOURCE_FAO_DISEASE = "FAO Fisheries Technical Paper 471, section 5.3.5"
@@ -68,6 +68,21 @@ WHY: dict[str, tuple[str, str | None]] = {
         None,
     ),
 }
+
+# The same pattern with no pathogen named, until a hatchery turns `show_pathogen_patterns` on
+WHY_UNNAMED: dict[str, tuple[str, str | None]] = {
+    "bacterial": (
+        "Dead larvae jumped while guts emptied and growth stalled, and the water is fine. Losses like this can take a whole "
+        "tank in 1–3 days. Photos alone can't say why, so keep this tank's gear apart until you know more.",
+        None,
+    ),
+}
+
+
+def why_for(pattern: str, cfg: Mapping) -> tuple[str, str | None]:
+    if not cfg.get("show_pathogen_patterns") and pattern in WHY_UNNAMED:
+        return WHY_UNNAMED[pattern]
+    return WHY.get(pattern, WHY["early_warning"])
 
 
 # ---------------------------------------------------------------- evidence
@@ -277,14 +292,15 @@ def _line_risk(line_id: str, alert: LineAlert, on_line: Sequence[TankFacts], pac
 
 def _tank_risk(tank: TankFacts, pace: Pace | None, plans_for, cfg: Mapping) -> Risk:
     pattern = tank.pattern or "early_warning"
-    why, source = WHY.get(pattern, WHY["early_warning"])
+    why, source = why_for(pattern, cfg)
     if pattern == "underfed" and tank.assessment is not None and not tank.assessment.at_least("gut"):
         why = ("Growth has slowed even though guts still look normal, so this may be more than a feed problem. Larvae often stop "
                "grazing the day before a mass die-off, so a light gut at the next check would be a serious sign.")
+    title = pattern_text("title", pattern, cfg)
     return Risk(
         id=f"tank-{tank.id}",
         level=tank.level,
-        title=f"{tank.id}: {PATTERN_TITLE[pattern][0].lower()}{PATTERN_TITLE[pattern][1:]}",
+        title=f"{tank.id}: {title[0].lower()}{title[1:]}",
         tank_ids=(tank.id,),
         line_id=tank.line_id,
         at_stake=tank.live or 0,

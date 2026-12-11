@@ -20,6 +20,7 @@ def get_settings(session: Session = Depends(get_session)) -> dict:
 
 class SettingsBody(BaseModel):
     show_doses: bool | None = None
+    show_pathogen_patterns: bool | None = None
     grid_square_um: float | None = Field(default=None, gt=0, le=10000)
     chamber_depth_mm: float | None = Field(default=None, gt=0, le=10)
 
