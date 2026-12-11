@@ -48,6 +48,16 @@ def frontend_dist() -> Path:
     return REPO_ROOT / "frontend" / "dist"
 
 
+def server_host() -> str:
+    """Where `python -m app.serve` listens. THETIS_HOST=0.0.0.0 in a container; localhost otherwise."""
+    return os.environ.get("THETIS_HOST", "").strip() or "127.0.0.1"
+
+
+def server_port() -> int:
+    """THETIS_PORT, else PORT (which Render and Railway set), else 8000."""
+    return env_int("THETIS_PORT", env_int("PORT", 8000))
+
+
 UPLOAD_MAX_AGE_H = 24
 UPLOAD_MAX_BYTES = 40 * 1024 * 1024
 FUTURE_SAMPLE_TOLERANCE_S = 300  # a clock a few minutes off shouldn't block a save

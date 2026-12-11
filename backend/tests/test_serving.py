@@ -52,3 +52,13 @@ def test_without_a_build_there_is_no_page(client, tmp_path, monkeypatch):
     assert client.get("/").status_code == 404
     assert client.get("/api/health").json() == {"ok": True}
 
+
+def test_server_address_comes_from_the_environment(monkeypatch):
+    for name in ("THETIS_HOST", "THETIS_PORT", "PORT"):
+        monkeypatch.delenv(name, raising=False)
+    assert (config.server_host(), config.server_port()) == ("127.0.0.1", 8000)
+    monkeypatch.setenv("PORT", "10000")
+    assert config.server_port() == 10000
+    monkeypatch.setenv("THETIS_PORT", "8080")
+    monkeypatch.setenv("THETIS_HOST", "0.0.0.0")
+    assert (config.server_host(), config.server_port()) == ("0.0.0.0", 8080)
