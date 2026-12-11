@@ -73,3 +73,35 @@ export interface ClaudeStatus {
 export function useClaudeStatus() {
   return useQuery({ queryKey: ['claude-status'], queryFn: () => getJSON<ClaudeStatus>('/api/claude/status'), staleTime: 30_000 })
 }
+
+export interface SessionState {
+  required: boolean
+  signed_in: boolean
+}
+
+export function useSession() {
+  return useQuery({ queryKey: ['session'], queryFn: () => getJSON<SessionState>('/api/session'), staleTime: Infinity })
+}
+
+export function useSignIn() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (code: string) => postJSON<SessionState>('/api/session', { code }),
+    onSuccess: (session) => {
+      client.setQueryData(['session'], session)
+      return client.invalidateQueries({ predicate: (query) => query.queryKey[0] !== 'session' })
+    },
+  })
+}
+
+export function useSignOut() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => postJSON<SessionState>('/api/session', undefined, 'DELETE'),
+    onSuccess: (session) => {
+      // Nothing from the hatchery stays in memory on a shared screen
+      client.clear()
+      client.setQueryData(['session'], session)
+    },
+  })
+}

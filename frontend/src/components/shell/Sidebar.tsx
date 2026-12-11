@@ -1,6 +1,7 @@
+import { LogOut } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
-import { useFloor } from '../../api/hooks'
+import { useFloor, useSession, useSignOut } from '../../api/hooks'
 import { LevelSwatch } from '../ui'
 
 const ICON = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, 'aria-hidden': true } as const
@@ -34,6 +35,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const activeRoom = location.pathname === '/' ? new URLSearchParams(location.search).get('room') : null
   const waiting = data?.decisions_waiting ?? 0
   const user = data?.user
+  const { data: session } = useSession()
+  const signOut = useSignOut()
   return (
     <div className="flex h-full flex-col gap-5 px-3 py-4">
       <div className="flex items-center gap-2.5 rounded-control px-2 py-1.5">
@@ -99,15 +102,28 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </div>
       )}
 
-      {user && user.name && (
-        <div className="mt-auto flex items-center gap-2.5 px-2.5 py-2">
-          <span className="grid h-7 w-7 flex-none place-items-center rounded-full bg-[#D9E1E6] text-[11px] font-semibold text-ink-2">{user.initials}</span>
-          <span className="flex flex-col leading-[1.25]">
-            <span className="text-[13px] font-medium">{user.name}</span>
-            <span className="text-xs text-ink-4">{user.role}</span>
-          </span>
-        </div>
-      )}
+      <div className="mt-auto flex flex-col gap-0.5">
+        {user && user.name && (
+          <div className="flex items-center gap-2.5 px-2.5 py-2">
+            <span className="grid h-7 w-7 flex-none place-items-center rounded-full bg-[#D9E1E6] text-[11px] font-semibold text-ink-2">{user.initials}</span>
+            <span className="flex flex-col leading-[1.25]">
+              <span className="text-[13px] font-medium">{user.name}</span>
+              <span className="text-xs text-ink-4">{user.role}</span>
+            </span>
+          </div>
+        )}
+        {session?.required && (
+          <button
+            type="button"
+            className="nav flex h-8 items-center gap-2.5 rounded-control border-0 bg-transparent px-2.5 text-left text-[13px] text-ink-2 max-[899px]:h-11"
+            disabled={signOut.isPending}
+            onClick={() => signOut.mutate()}
+          >
+            <LogOut size={16} strokeWidth={1.75} aria-hidden="true" />
+            Sign out
+          </button>
+        )}
+      </div>
     </div>
   )
 }
