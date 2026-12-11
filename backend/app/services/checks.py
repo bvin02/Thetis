@@ -12,8 +12,8 @@ from app import config, models
 from app.analysis.models import Detection as Det
 from app.analysis.summary import estimate_live, summarize
 from app.rules.assess import LEVEL_LABEL, assess
+from app.services import consent, uploads
 from app.services import decisions as decision_service
-from app.services import uploads
 from app.services.world import TankState, batch_data, check_data, load_world, settings_for
 
 
@@ -253,6 +253,7 @@ def _store_and_decide(session: Session, check: models.Check, batch: models.Batch
                       metas: list[dict], photo_dets: list[list[Det]], tokens: list[str], copied: list[Path],
                       when: datetime, now: datetime) -> list[models.Decision]:
     """The part of a save that can fail: photo files and rows, the risk snapshot, and new decisions."""
+    sharing = consent.current(session)
     for meta, dets, token in zip(metas, photo_dets, tokens, strict=True):
         photo = models.Photo(
             check_id=check.id,
@@ -266,6 +267,7 @@ def _store_and_decide(session: Session, check: models.Check, batch: models.Batch
             synthetic=bool(meta.get("synthetic")),
             source_name=meta.get("source_name"),
             upload_token=token,
+            consent_id=sharing.id if sharing else None,
         )
         session.add(photo)
         session.flush()
