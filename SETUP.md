@@ -44,6 +44,11 @@ npm run dev     # then open http://localhost:5173
 | `npm run seed` | Demo state: T-03 at Watch, ready for the live upload. Stop `npm run dev` first |
 | `npm run seed:full` | The designed state: T-03 already Critical |
 | `npm test` | Backend tests |
+| `cd backend && uv run python -m app.export_labels --out <dir>` | Exports photos and labels for model training, only those saved while the hatchery's sharing was on (Setup page) |
+
+For a real hatchery, skip the seed: start `npm run dev`, open **Setup** in the sidebar, and add the
+hatchery's details, rooms, seawater lines and tanks. Then start a batch in a tank. A database made by an
+older version gets its new columns on the next start.
 
 `DEMO.md` is the click-by-click demo script.
 
