@@ -43,6 +43,11 @@ def seed_cache_dir() -> Path:
     return Path(configured) if configured else REPO_ROOT / "data" / "cache" / "seed-photos"
 
 
+def frontend_dist() -> Path:
+    """The built frontend, which the API serves when it exists. In dev Vite serves the frontend instead."""
+    return REPO_ROOT / "frontend" / "dist"
+
+
 UPLOAD_MAX_AGE_H = 24
 UPLOAD_MAX_BYTES = 40 * 1024 * 1024
 FUTURE_SAMPLE_TOLERANCE_S = 300  # a clock a few minutes off shouldn't block a save
