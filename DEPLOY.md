@@ -30,6 +30,7 @@ one data folder, which must be on a disk that survives restarts.
 | `THETIS_HOST` | `127.0.0.1` (`0.0.0.0` in the image) | Address `npm start` / `python -m app.serve` listens on |
 | `THETIS_PORT` | `PORT`, else `8000` | Port. Render and Railway set `PORT` themselves |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` (`*` in the image) | Proxies uvicorn trusts for `X-Forwarded-*`. The session cookie is marked `Secure` when the request came in over https, so this must include the proxy that terminates https. `*` is right only when nothing but the host's proxy can reach the app |
+| `TZ` | the host's zone (`America/Los_Angeles` in the image) | The hatchery's time zone, as an IANA name such as `America/New_York`. Readings, checks and what counts as today are kept in this zone, and log times marked UTC are converted to it. Most hosts run in UTC, so **set it to the hatchery's zone** |
 | `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `CLAUDE_DAILY_LIMIT` | unset, see `.env.example` | Optional Claude features |
 
 Sign-in details: the code is compared in constant time; the session cookie is `HttpOnly`,
