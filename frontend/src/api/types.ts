@@ -365,6 +365,18 @@ export interface AnalysisResult {
   ms: number
 }
 
+export interface MicroscopePreset {
+  name: string
+  um_per_px: number
+}
+
+export interface HatcherySettings {
+  show_doses: boolean
+  grid_square_um: number
+  chamber_depth_mm: number
+  microscope_presets: MicroscopePreset[]
+}
+
 export interface SampleSlide {
   name: string
   label: string

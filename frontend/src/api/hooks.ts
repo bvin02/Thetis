@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getJSON, postJSON } from './client'
-import type { AdvisorPage, DecisionView, Floor, TankDetail } from './types'
+import type { AdvisorPage, DecisionView, Floor, HatcherySettings, TankDetail } from './types'
 
 export function useFloor() {
   return useQuery({
@@ -17,6 +17,10 @@ export function useTank(tankId: string | null | undefined) {
     enabled: !!tankId,
     placeholderData: keepPreviousData,
   })
+}
+
+export function useHatcherySettings() {
+  return useQuery({ queryKey: ['settings'], queryFn: () => getJSON<HatcherySettings>('/api/settings') })
 }
 
 /** Everything a saved check, decision or batch change can touch. */

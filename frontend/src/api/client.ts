@@ -32,7 +32,7 @@ export function getJSON<T>(url: string): Promise<T> {
   return send<T>(url)
 }
 
-export function postJSON<T>(url: string, body?: unknown, method: 'POST' | 'PATCH' = 'POST'): Promise<T> {
+export function postJSON<T>(url: string, body?: unknown, method: 'POST' | 'PATCH' | 'PUT' = 'POST'): Promise<T> {
   return send<T>(url, {
     method,
     headers: { 'Content-Type': 'application/json' },
