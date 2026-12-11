@@ -73,7 +73,8 @@ work as they are.
 
 ## Importing a water log
 Hatcheries already log water readings, often on paper or in a spreadsheet. **Water log** in the sidebar imports them from a
-CSV, or takes one reading at a time. Choosing a file shows a preview: how each column was read, the first rows, and every
+CSV or an Excel workbook (.xlsx), or takes one reading at a time. Choosing a file shows a preview: the sheet, delimiter and
+header row it used, how it read the dates, how each column was read (or why it was ignored), the first rows, and every
 problem by row number. Nothing is saved until you press **Import**. Each import can be undone from **Past imports**.
 
 Readings count as soon as they're saved. A line's reading applies to every tank on that line, a tank's only to that tank.
@@ -98,23 +99,41 @@ Date,Time,Tank,Temp (C),Sal,pH,Omega,DO (mg/L),NH3 (mg/L),By
     `DO`/`Dissolved oxygen`/`O2` (mg/L), `Alk`/`Alkalinity`/`TA` (µmol/kg).
   - Any other column of numbers (ammonia, nitrite, nitrate) is kept under its own name, such as `nh3_mgl`, so finfish
     and shrimp logs fit too. Columns of text, such as initials or notes, are ignored and listed as ignored.
-- **Dates**: `2026-11-20`, `11/20/2026` or `11/20/26` (month first), or `20-Nov-2026`. **Times**: `14:15`, `2:15 PM`,
-  `2:15pm` or `1415`. A row with no time is saved at 00:00. Dates in the future are skipped.
+- **One column per tank or line** also works: `T1 Temp`, `Tank 3 pH`, `L2 pH`, or tank names on one row over the
+  parameters on the next (a merged cell over several columns is fine). Each row becomes one reading per place. A
+  `Temp AM` and `Temp PM` pair becomes two readings, saved at 08:00 and 16:00 (`WATER_LOG_AM_TIME`/`_PM_TIME` in
+  `config.py`).
+- **The header** can sit under title rows, blank rows and notes, and a row of units under it (`°C`, `ppt`) is read as part
+  of it, so `Temp` over `°F` is read as Fahrenheit.
+- **Dates**: `2026-11-20`, `11/20/2026`, `20/11/2026`, `20.11.2026`, `20-Nov-2026`, `Nov 20`, or a date cell from
+  Excel. If any date only works day first (`13/11/2026`), the whole file is read day first; if every date works both
+  ways, it's read month first and the preview says so, with a choice to flip it. A date with no year (`Nov 20`) takes
+  the one year a title, the sheet name or the file name gives (`2026 season`); with none, the row is skipped and says
+  why. **Times**: `14:15`, `2:15 PM`, `2:15pm` or `1415`. A row with no time is saved at 00:00. Dates in the future are
+  skipped.
 - **Units** are read from the header only, never guessed from the numbers. `Temp (°F)` or `temp_f` is converted to °C.
-  `DO (% sat)` and `Alk (mg/L CaCO3)` aren't mg/L or µmol/kg, so they're kept under their own names, not converted.
-- **Commas or semicolons** both work, and so do decimal commas (`7,9`) in a semicolon file.
+  `DO (% sat)` and `Alk (mg/L CaCO3)` aren't mg/L or µmol/kg, so they're kept under their own names, not converted. A
+  unit typed in a cell (`25.3 C`, `25.3°`) is dropped, unless it contradicts the header (`77 F` under `°C`), which leaves
+  that value out.
+- **Commas, semicolons or tabs**, UTF-8 with or without a BOM, or Windows-1252 (Excel on Windows). Decimal commas
+  (`7,9`) are read in a semicolon or tab file, or in a column that writes all its decimals that way.
+- **Cell clutter**: `n/a`, `NA`, `-`, `—`, `?`, `x` and `see note` are no reading. `~25` and `8.1*` are saved as the
+  number, and `<0.1` and `>35` as the limit they give, each with a note on its row.
+- **Excel**: the first sheet with anything in it is read; the preview lists the others to choose from. An old `.xls`
+  file is refused: save it as `.xlsx` or CSV.
 - **Checks on each value**: a value outside what seawater can be (the same limits as the check form and the
   `dose_valid_*` settings, such as salinity 5 to 45 ppt or pH 6.5 to 9.5) or that isn't a number is left out, and the
   rest of its row is kept. A row naming a tank or line that isn't in Setup is skipped, with the reason.
 - **Duplicates**: a row with the same place, time and values as one already saved is not saved again, so importing the
   same file twice adds nothing.
-- Up to 5 MB and 20,000 rows a file. `fixtures/water/` has three made-up example logs to try.
+- Up to 5 MB and 20,000 rows a file. `fixtures/water/` has five made-up example logs to try, including a wide one typed
+  from paper (`example_wide_log_dayfirst.csv`) and a twice-daily one (`example_am_pm_log_tabs.csv`, pick Line 2).
 
 ## Past runs and the good-versus-bad comparison
 **Runs** in the sidebar keeps one record per larval run: broodstock, algae fed, the water during the run, checks, lab
 results and how it went. A past season usually lives in a spreadsheet with one row per run; export it as CSV and import
-it the same way as a water log (preview, then **Import**, and **Undo** from Past imports). Imported runs are saved as
-finished. **Compare good and bad runs** then shows what the bad runs had in common.
+it the same way as a water log (preview, then **Import**, and **Undo** from Past imports), as CSV or .xlsx. Imported runs
+are saved as finished. **Compare good and bad runs** then shows what the bad runs had in common.
 
 What the run sheet can look like (`fixtures/runs/example_past_season.csv` is a made-up season of 30 runs to try):
 ```csv
@@ -124,14 +143,20 @@ S26-05,T11,3/28/26,Hood Canal line B,"1,200,000","Iso, Pav",24.9,7.81,good,,2026
 ```
 
 - **Needed**: a spawn date, a tank and an outcome on every row. A row without one is skipped, with the reason.
-- **Columns** are matched by name: `Run`/`Batch`/`Lot`, `Tank`, `Spawn date`/`Spawned`, `End date`/`Closed`/`Dumped on`,
+- **Columns** are matched by name: `Run`/`Batch`/`Lot`, `Tank`, `Spawn date`/`Spawned`/`Spawn`/`Fert date`,
+  `End date`/`Closed`/`Dumped on`,
   `Broodstock`/`Brood source`/`Origin`, `Stocked`/`Eggs`, `Set`/`Set count`/`Eyed`, `Outcome`/`Result`/`Status`,
   `Crash day`, `Algae`/`Feed` (free text, kept as the run's algae) and `Notes`. Any other column is kept under its own
   name: numbers such as `Avg temp (C)` or `Min pH` as numbers, words as text. Both are compared.
-- **Outcome words**: good, ok, set well, harvested count as good; poor, slow, low set as poor; crash, crashed, failed,
-  dumped, discarded as crashed. A close typo such as `crahsed` is read as the nearest word, with a note on that row.
-  Anything else skips the row. Counts can be written `1,200,000`, `1.2M` or `900k`.
-- **Dates** as the water log reads them. A crashed run with no end date ends on its crash day.
+- **Outcome words**: good, ok, fine, set well, set ok, harvested count as good; poor, slow, low set, poor set as poor;
+  crash, crashed, dead, failed, dumped, discarded, D/C as crashed. A day in the words (`dumped day 9`, `crash d7`) is the
+  crash day when there's no Crash day column. A close typo such as `crahsed` is read as the nearest word, with a note on
+  that row. Anything else, including `not good` or `no set`, skips the row. Counts can be written `1,200,000`,
+  `12.000.000`, `1.2M`, `12 mil`, `1.2e7` or `900k`.
+- **Nothing is dropped**: a cell that can't be read into its field (`lots` for Stocked), or a value marked `<`, `~` or
+  `*`, is kept in the run's note as written, and a second column for the same field is kept under its own name.
+- **Dates**, headers, encodings and Excel files as the water log reads them. A crashed run with no end date ends on its
+  crash day.
 - **Tanks** the sheet names that aren't set up are added as plain tanks, with no place on the floor plan, unless you
   untick that option, which skips their rows. Undo removes them again if nothing else uses them.
 - **Duplicates**: a run with the same code, tank and spawn date as one already saved isn't saved again.
