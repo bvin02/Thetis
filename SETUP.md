@@ -76,6 +76,7 @@ work as they are.
 | `backend/`, `frontend/` | The app |
 | `PROGRESS.md` | What was built, test results and decisions |
 | `DEMO.md` | Click-by-click demo script |
+| `DEPLOY.md` | Putting it online for a pilot hatchery: hosting options, access code, backups |
 | `SPEC.md` | The build spec |
 | `CLAUDE.md` | Rules Claude Code follows in every session |
 | `design/` | Final UI: screenshots, static HTML with exact CSS, design source, tokens |
