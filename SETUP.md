@@ -115,6 +115,22 @@ Date,Time,Tank,Temp (C),Sal,pH,Omega,DO (mg/L),NH3 (mg/L),By
   `DO (% sat)` and `Alk (mg/L CaCO3)` aren't mg/L or µmol/kg, so they're kept under their own names, not converted. A
   unit typed in a cell (`25.3 C`, `25.3°`) is dropped, unless it contradicts the header (`77 F` under `°C`), which leaves
   that value out.
+- **Logger and data-archive files**, such as an intake sensor's export or a hatchery's intake chemistry from an
+  ERDDAP server or BCO-DMO:
+  - A `time` column holding the whole timestamp (`2018-07-01T00:20:00Z`) is read as the date and time.
+  - The date can come from `year`, `month` and `day` columns, or from `year` and a day-of-year column (`julian_day`,
+    `doy`), whose fraction gives the time when there's no time column. Times like `1415.5` (hours, minutes, decimal
+    minutes) are read too.
+  - Times carrying `Z` or an offset, or under a header that says `UTC` or `GMT`, are saved in this computer's time zone,
+    and the preview says so.
+  - A row of units such as `UTC`, `degree_Celsius`, `microatm` or `1e-3` under the header is read as part of it. Names
+    such as `sea_water_ph_reported_on_total_scale`, `pHT`, `AT (µmol/kg)` and `Omega Arg` are read; `Omega Cal`, a
+    standard deviation column and `pH mV` aren't taken for Ω aragonite or pH. Latitude, longitude and a station id are
+    ignored.
+  - `-999`, `-9999` and `-99999` are no reading, as `NaN` and `nd` are, and the preview counts them.
+  - A quality-flag column (`temp_qc`, `pH flag`, `..._qc_agg`) next to its readings is used when it holds the flags
+    QARTOD and WOCE share: a value flagged 4 (failed) or 9 (missing) is left out, with the reason, and one flagged 3
+    (suspect) is kept and counted. A flag column with other codes, such as 0, isn't used.
 - **Commas, semicolons or tabs**, UTF-8 with or without a BOM, or Windows-1252 (Excel on Windows). Decimal commas
   (`7,9`) are read in a semicolon or tab file, or in a column that writes all its decimals that way.
 - **Cell clutter**: `n/a`, `NA`, `-`, `—`, `?`, `x` and `see note` are no reading. `~25` and `8.1*` are saved as the
@@ -126,7 +142,8 @@ Date,Time,Tank,Temp (C),Sal,pH,Omega,DO (mg/L),NH3 (mg/L),By
   rest of its row is kept. A row naming a tank or line that isn't in Setup is skipped, with the reason.
 - **Duplicates**: a row with the same place, time and values as one already saved is not saved again, so importing the
   same file twice adds nothing.
-- Up to 5 MB and 20,000 rows a file. `fixtures/water/` has five made-up example logs to try, including a wide one typed
+- Up to 5 MB and 20,000 rows a file (about 1.5 s to preview at 20,000 rows). A sensor logging every few minutes
+  fills that in a few months, so split a longer log by season. `fixtures/water/` has five made-up example logs to try, including a wide one typed
   from paper (`example_wide_log_dayfirst.csv`) and a twice-daily one (`example_am_pm_log_tabs.csv`, pick Line 2).
 
 ## Past runs and the good-versus-bad comparison
