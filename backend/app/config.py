@@ -83,6 +83,15 @@ WATER_LIMITS: dict[str, tuple[float, float]] = {
 WATER_LOG_MAX_BYTES = 5 * 1024 * 1024
 WATER_LOG_MAX_ROWS = 20000
 WATER_LOG_PREVIEW_ROWS = 20
+# Past-season run sheets and the good-versus-bad comparison (rules/compare.py)
+RUN_SHEET_MAX_BYTES = 2 * 1024 * 1024
+RUN_SHEET_MAX_ROWS = 5000
+RUN_SHEET_PREVIEW_ROWS = 20
+COMPARE_MIN_RUNS = 5  # fewer good or bad runs than this: too few to call any pattern
+COMPARE_MIN_PER_GROUP = 3  # a factor needs a value on this many runs in each group to be compared
+COMPARE_EXACT_MAX_RUNS = 300  # the exact test's counting grows with the square of the runs; past this, shuffle instead
+COMPARE_SHUFFLES = 10000
+COMPARE_SEED = 20261211  # fixed, so the same runs always give the same p-values
 ENGINE_VERSION = "cv-0.1"
 RULES_VERSION = "rules-0.1"
 
