@@ -721,3 +721,154 @@ export interface WaterReadingView extends WaterLogValues {
   is_example: boolean
   duplicate?: boolean
 }
+
+// ---------------------------------------------------------------- run records
+
+export type RunResult = 'good' | 'poor' | 'crashed'
+
+export interface RunView {
+  id: number
+  code: string
+  tank_id: string
+  line_id: string | null
+  species: string
+  spawn_date: string
+  spawn_text: string
+  closed_on: string | null
+  closed_text: string | null
+  status: 'active' | 'closed'
+  outcome: string | null
+  result: RunResult | null
+  result_from: 'record' | 'outcome' | null
+  broodstock_source: string | null
+  stocked: number | null
+  set_count: number | null
+  crash_day: number | null
+  extra: Record<string, number | string>
+  note: string | null
+  n_checks: number
+  imported: boolean
+  is_example: boolean
+}
+
+export interface AlgaeFeedView {
+  id: number
+  fed_on: string | null
+  species_or_strain: string
+  culture_batch: string | null
+  amount: string | null
+  note: string | null
+  created_by: string | null
+}
+
+export interface LabResultView {
+  id: number
+  sampled_on: string
+  test: string
+  result: string
+  lab: string | null
+  note: string | null
+  created_by: string | null
+}
+
+export interface RunDetail extends RunView {
+  water: {
+    factors: Record<string, number>
+    rows: { key: string; label: string; value: number }[]
+    readings: number
+    window: [string, string] | null
+    note: string | null
+  }
+  checks: {
+    id: number
+    sampled_at: string
+    day: number
+    pct_dead: number | null
+    pct_abnormal: number | null
+    mean_len_um: number | null
+    gut: number | null
+    live_est: number | null
+    level: Level | null
+  }[]
+  algae: AlgaeFeedView[]
+  labs: LabResultView[]
+}
+
+export interface RunSheetRow {
+  row: number
+  code: string
+  tank_id: string
+  new_tank: boolean
+  spawn_date: string
+  end_date: string | null
+  result: RunResult
+  outcome: string | null
+  broodstock: string | null
+  stocked: number | null
+  set_count: number | null
+  crash_day: number | null
+  algae: string | null
+  extra: Record<string, number | string>
+  duplicate: boolean
+}
+
+export interface RunSheetSummary {
+  rows_read: number
+  rows_ready: number
+  rows_skipped: number
+  duplicates: number
+  cells_left_out: number
+  tanks_to_create: string[]
+  problems: WaterLogProblem[]
+  more_problems: number
+}
+
+export interface RunSheetPreview extends RunSheetSummary {
+  columns: WaterLogColumn[]
+  rows: RunSheetRow[]
+}
+
+export interface RunSheetImportResult extends RunSheetSummary {
+  import_id: number | null
+  rows_saved: number
+}
+
+export interface RunImport extends WaterImport {
+  created_tanks: string[]
+}
+
+export type Evidence = 'clear' | 'some' | 'slight' | 'none' | 'too_little_data' | 'no_variation'
+
+export interface CompareFactor {
+  key: string
+  label: string
+  kind: 'number' | 'category'
+  source: string
+  n_good: number
+  n_bad: number
+  evidence: Evidence
+  evidence_label: string
+  sentence: string
+  p_value: number | null
+  method: string | null
+  median_good: number | null
+  median_bad: number | null
+  difference: number | null
+  median_good_text: string | null
+  median_bad_text: string | null
+  difference_text: string | null
+  rows: { value: string; good: number; bad: number; share_bad: number }[]
+}
+
+export interface RunComparison {
+  n_runs: number
+  n_good: number
+  n_poor: number
+  n_crashed: number
+  n_bad: number
+  enough_runs: boolean
+  notes: string[]
+  factors: CompareFactor[]
+  min_runs: number
+  min_per_group: number
+}
