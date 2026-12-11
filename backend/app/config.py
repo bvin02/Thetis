@@ -160,6 +160,8 @@ class EngineParams:
     grid_min_spacing_px: float = 100.0
     grid_axis_agree: float = 0.05
     grid_band_pad_px: int = 3
+    grid_min_view_frac: float = 0.3  # in a round view, look for lines only where the chord is this share of the widest
+    grid_shading_window_px: int = 61  # in a round view, a line must stand out from the profile's median over this window
     # Photo volume
     chamber_depth_mm: float = 1.0
     # Summary
