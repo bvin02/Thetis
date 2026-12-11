@@ -8,6 +8,8 @@ import uuid
 from pathlib import Path
 
 import cv2
+import numpy as np
+import pillow_heif
 
 from app import config
 from app.analysis.engine import analyze, decode_image
@@ -82,6 +84,18 @@ def clean_old_uploads(now: float | None = None) -> int:
     return removed
 
 
+def decode_upload(data: bytes) -> np.ndarray | None:
+    """A BGR array from JPEG or PNG bytes, or from HEIC or HEIF (an iPhone's default). None when it isn't a photo."""
+    image = decode_image(data)
+    if image is not None or not pillow_heif.is_supported(data):
+        return image
+    try:
+        rgb = pillow_heif.open_heif(data, convert_hdr_to_8bit=True).to_pillow().convert("RGB")
+    except (ValueError, RuntimeError):
+        return None
+    return cv2.cvtColor(np.asarray(rgb), cv2.COLOR_RGB2BGR)
+
+
 def _preset_scale(settings: dict | None) -> float | None:
     presets = (settings or {}).get("microscope_presets") or {}
     if len(presets) == 1:
@@ -104,9 +118,9 @@ def _scale_meta(result: AnalysisResult) -> dict:
 
 def store_and_analyze(data: bytes, filename: str | None, settings: dict | None = None) -> tuple[str, dict, AnalysisResult]:
     """Save an upload and analyze it. Runs in a worker thread: this is CPU work."""
-    image = decode_image(data)
+    image = decode_upload(data)
     if image is None:
-        raise NotAPhoto("That file isn't a photo Thetis can read. Use a JPG or PNG.")
+        raise NotAPhoto("That file isn't a photo Thetis can read. Use a JPG, PNG or HEIC.")
     clean_old_uploads()
     config.uploads_dir().mkdir(parents=True, exist_ok=True)
 

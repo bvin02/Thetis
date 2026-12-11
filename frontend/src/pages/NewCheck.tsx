@@ -19,6 +19,9 @@ function localDateTimeValue(date = new Date()) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+// HEIC and HEIF are an iPhone's default; the server converts them to JPEG
+const PHOTO_TYPES = 'image/jpeg,image/png,image/heic,image/heif,.heic,.heif'
+
 const toNumberOrNull = (text: string) => (text.trim() === '' || Number.isNaN(Number(text)) ? null : Number(text))
 
 function quickSummary(detections: Detection[]) {
@@ -109,11 +112,11 @@ function DropZone({ onFiles, onSample, error }: { onFiles: (files: File[]) => vo
             Drop microscope photos here, or{' '}
             <button type="button" className="lnk font-medium" onClick={() => input.current?.click()}>choose files</button>
           </span>
-          <span className="text-xs text-ink-4">JPG or PNG · one photo per field of view</span>
+          <span className="text-xs text-ink-4">JPG, PNG or HEIC · one photo per field of view</span>
         </div>
         <SampleMenu onPick={onSample} />
         <input
-          ref={input} type="file" accept="image/jpeg,image/png" multiple hidden
+          ref={input} type="file" accept={PHOTO_TYPES} multiple hidden
           onChange={(event) => {
             onFiles(Array.from(event.target.files ?? []))
             event.target.value = ''
@@ -210,9 +213,9 @@ export default function NewCheckPage() {
   }, [allDetections, estimateDetections, photos.length, scale, totalVolume, tank?.id, bucketValue, concentrationValue])
 
   const analyseFiles = async (files: File[]) => {
-    const usable = files.filter((f) => /^image\/(jpeg|png)$/.test(f.type) || /\.(jpe?g|png)$/i.test(f.name))
+    const usable = files.filter((f) => /^image\/(jpeg|png|heic|heif)$/.test(f.type) || /\.(jpe?g|png|heic|heif)$/i.test(f.name))
     if (files.length > 0 && usable.length === 0) {
-      setAnalyseError("That file isn't a photo Thetis can read. Use a JPG or PNG.")
+      setAnalyseError("That file isn't a photo Thetis can read. Use a JPG, PNG or HEIC.")
       return
     }
     if (usable.length === 0) return
@@ -330,7 +333,7 @@ export default function NewCheckPage() {
         {analysing ? <Spinner /> : <Plus size={12} strokeWidth={2} aria-hidden="true" />}
         Add photo
       </button>
-      <input ref={addInput} type="file" accept="image/jpeg,image/png" multiple hidden onChange={(event) => { analyseFiles(Array.from(event.target.files ?? [])); event.target.value = '' }} />
+      <input ref={addInput} type="file" accept={PHOTO_TYPES} multiple hidden onChange={(event) => { analyseFiles(Array.from(event.target.files ?? [])); event.target.value = '' }} />
     </div>
   )
 

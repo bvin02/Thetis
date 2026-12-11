@@ -232,7 +232,7 @@ Same shell. Breadcrumb "Northwind Shellfish / New check". The panel body has two
   prefilled from `?tank` or the Floor selection.
 - "Sampled at" (datetime-local, default now).
 - Drop zone: white, `1.5px dashed #C7CFD4`, radius 12. It reads "Drop microscope photos here, or
-  choose files" with "JPG or PNG · one photo per field of view", and has a ghost button **Use a
+  choose files" with "JPG, PNG or HEIC · one photo per field of view", and has a ghost button **Use a
   sample slide**. That button opens a menu of `fixtures/slides` and `fixtures/demo` photos,
   each labelled "Synthetic".
 - A dropped or chosen file whose SHA-256 matches a file in those folders is marked

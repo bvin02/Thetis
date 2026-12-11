@@ -281,7 +281,7 @@ def test_manual_scale_on_an_uncalibrated_photo(client):
 def test_a_file_that_is_not_a_photo_is_refused(client):
     response = client.post("/api/analyze", files={"file": ("notes.txt", b"hello", "text/plain")})
     assert response.status_code == 422
-    assert "JPG or PNG" in response.json()["detail"]
+    assert "JPG, PNG or HEIC" in response.json()["detail"]
 
 
 def test_a_png_is_accepted(client):
@@ -296,6 +296,28 @@ def test_a_png_is_accepted(client):
     assert response.status_code == 200
     assert response.json()["synthetic"] is False
     assert client.get(response.json()["url"]).headers["content-type"] == "image/jpeg"
+
+
+def test_an_iphone_heic_photo_is_accepted(client):
+    import io
+
+    import cv2
+    import numpy as np
+    import pillow_heif
+    from PIL import Image
+
+    canvas = np.full((400, 600, 3), 225, dtype=np.uint8)
+    cv2.circle(canvas, (300, 200), 50, (60, 90, 120), -1)
+    heic = io.BytesIO()
+    pillow_heif.from_pillow(Image.fromarray(canvas[:, :, ::-1])).save(heic, quality=90)
+    response = client.post("/api/analyze", files={"file": ("IMG_0001.HEIC", heic.getvalue(), "image/heic")})
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["width"], body["height"]) == (600, 400)
+    assert len([d for d in body["detections"] if d["cls"] != "ignore"]) == 1
+    stored = client.get(body["url"])
+    assert stored.headers["content-type"] == "image/jpeg"
+    assert cv2.imdecode(np.frombuffer(stored.content, np.uint8), cv2.IMREAD_COLOR).shape == (400, 600, 3)
 
 
 def test_save_refusals(client):
