@@ -9,7 +9,7 @@ import { ForecastCard } from '../components/advisor/ForecastCard'
 import { PlantCard } from '../components/advisor/PlantCard'
 import { useAnalysis } from '../components/advisor/useAnalysis'
 import { TopBar } from '../components/shell/TopBar'
-import { EmptyState, ErrorState, LoadingState, Spinner } from '../components/ui'
+import { EmptyState, ErrorState, LoadingState, NoTanksState, Spinner } from '../components/ui'
 
 function Metric({ label, value, unit }: { label: string; value: string; unit?: string }) {
   return (
@@ -139,9 +139,7 @@ export default function AdvisorPage() {
     return (
       <>
         <TopBar crumbs={['Advisor']} />
-        <EmptyState title="No hatchery set up yet">
-          Stop the servers and run <span className="mono">npm run seed</span> to load the example hatchery.
-        </EmptyState>
+        <NoTanksState />
       </>
     )
   }

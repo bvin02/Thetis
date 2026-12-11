@@ -64,13 +64,26 @@ async def analyze_sample(name: str, session: Session = Depends(get_session)) -> 
 
 
 class ScaleRequest(BaseModel):
-    um_per_px: float = Field(gt=0, lt=1000)
+    """A scale drawn by hand, or the name of one of the hatchery's microscope presets."""
+
+    um_per_px: float | None = Field(default=None, gt=0, lt=1000)
+    preset: str | None = None
 
 
 @router.post("/analyze/{token}/scale")
-async def apply_manual_scale(token: str, body: ScaleRequest) -> dict:
+async def apply_scale(token: str, body: ScaleRequest, session: Session = Depends(get_session)) -> dict:
+    settings = _settings(session)
+    if body.preset is not None:
+        presets = settings.get("microscope_presets") or {}
+        if body.preset not in presets:
+            raise HTTPException(404, f"No preset called {body.preset}")
+        um_per_px, calibration = float(presets[body.preset]), "preset"
+    elif body.um_per_px is not None:
+        um_per_px, calibration = body.um_per_px, "manual"
+    else:
+        raise HTTPException(422, "Give a scale or a preset.")
     try:
-        meta, result = await run_in_threadpool(uploads.reanalyze_with_scale, token, body.um_per_px)
+        meta, result = await run_in_threadpool(uploads.reanalyze_with_scale, token, um_per_px, settings, calibration)
     except FileNotFoundError as error:
         raise HTTPException(404, "That photo has expired. Upload it again.") from error
     return uploads.analysis_payload(token, meta, result)

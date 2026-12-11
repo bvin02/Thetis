@@ -1,5 +1,6 @@
 import { CircleAlert } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { ApiError } from '../api/client'
 import type { Level } from '../api/types'
 import { LEVEL, SWATCH } from '../lib/levels'
@@ -113,6 +114,16 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
       <span className="text-sm font-semibold">{title}</span>
       {children && <span className="max-w-[46ch] text-[13px] leading-normal text-ink-3">{children}</span>}
     </div>
+  )
+}
+
+/** A hatchery with nothing set up yet, as a pilot starts: no example data unless someone loads it. */
+export function NoTanksState() {
+  return (
+    <EmptyState title="No tanks set up yet">
+      Add your rooms, seawater lines and tanks in <Link to="/setup" className="text-brand underline-offset-2">Setup</Link>.
+      To explore with example data instead, stop the servers and run <span className="mono">npm run seed</span>.
+    </EmptyState>
   )
 }
 

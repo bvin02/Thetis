@@ -43,6 +43,7 @@ def seed_cache_dir() -> Path:
     return Path(configured) if configured else REPO_ROOT / "data" / "cache" / "seed-photos"
 
 
+PRESET_NAME_MAX_CHARS = 40
 UPLOAD_MAX_AGE_H = 24
 UPLOAD_MAX_BYTES = 40 * 1024 * 1024
 FUTURE_SAMPLE_TOLERANCE_S = 300  # a clock a few minutes off shouldn't block a save
@@ -149,7 +150,8 @@ STAGE_BANDS_UM = (
 DEFAULTS: dict = {
     "bucket_l": 20.0,
     "concentration": 50.0,
-    "chamber_depth_mm": 1.0,
+    "chamber_depth_mm": DEFAULT_ENGINE.chamber_depth_mm,
+    "grid_square_um": DEFAULT_ENGINE.grid_square_um,  # side of one counting-grid square: 1,000 µm on a Sedgewick-Rafter
     "expected_growth_um_day": 9.0,
     "target_temp_c": 25.0,
     "check_interval_h": 48,
@@ -181,6 +183,8 @@ DEFAULTS: dict = {
     "overstock_warning_ratio": 1.1,
     # What this plant uses. Doses and steps name these. A hatchery's `settings` JSON overrides them.
     "plant": {"buffer": "sodium_carbonate", "disinfectant": "sodium_hypochlorite"},
+    # Buffer doses haven't been tried on real water: no amounts until a hatchery has reviewed them and turns this on
+    "show_doses": False,
     # Advisor: buffering
     "buffer_target_omega": 3.0,
     "assumed_alkalinity_umol_kg_at_35": 2300.0,  # used only when one of pH and Ω is missing

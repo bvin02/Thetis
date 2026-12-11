@@ -8,7 +8,7 @@ import { Metrics } from '../components/floor/Metrics'
 import { UrgencyCard } from '../components/floor/UrgencyCard'
 import { Inspector } from '../components/inspector/Inspector'
 import { TopBar } from '../components/shell/TopBar'
-import { EmptyState, ErrorState, LoadingState } from '../components/ui'
+import { ErrorState, LoadingState, NoTanksState } from '../components/ui'
 import { useMedia } from '../lib/useMedia'
 
 function InspectorPanel({ tankId }: { tankId: string | null }) {
@@ -87,10 +87,7 @@ export default function FloorPage() {
     return (
       <>
         <TopBar crumbs={['Floor']} />
-        <EmptyState title="No hatchery set up yet">
-          Add your rooms, seawater lines and tanks in <Link to="/setup" className="text-brand underline-offset-2">Setup</Link>.
-          To try Thetis on the example hatchery instead, stop the servers and run <span className="mono">npm run seed</span>.
-        </EmptyState>
+        <NoTanksState />
       </>
     )
   }

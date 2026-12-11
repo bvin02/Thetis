@@ -269,6 +269,27 @@ def test_samples(client):
     assert client.post("/api/samples/..%2F..%2Freal/analyze").status_code == 404
 
 
+def _set_settings(**values) -> None:
+    with Session(db.get_engine()) as session:
+        hatchery = session.get(models.Hatchery, 1)
+        hatchery.settings = {**hatchery.settings, **values}
+        session.add(hatchery)
+        session.commit()
+
+
+def test_the_hatcherys_counting_chamber_sets_the_scale_and_volume(client):
+    standard = _analyze(client)
+    assert standard["calibration"] == "grid"
+    _set_settings(grid_square_um=500.0, chamber_depth_mm=0.5)
+    small = _analyze(client)
+    assert small["calibration"] == "grid"
+    assert small["grid_spacing_px"] == pytest.approx(standard["grid_spacing_px"])
+    assert small["um_per_px"] == pytest.approx(standard["um_per_px"] / 2, rel=1e-3)
+    assert small["photo_volume_ml"] == pytest.approx(standard["photo_volume_ml"] / 8, rel=1e-3)
+    halved = [(d["length_um"] / 2, e["length_um"]) for d, e in zip(standard["detections"], small["detections"], strict=True)]
+    assert halved and all(e == pytest.approx(d, abs=0.06) for d, e in halved)
+
+
 def test_manual_scale_on_an_uncalibrated_photo(client):
     result = client.post("/api/samples/slide-low-omega/analyze").json()
     scaled = client.post(f"/api/analyze/{result['token']}/scale", json={"um_per_px": 1.6}).json()
@@ -281,7 +302,7 @@ def test_manual_scale_on_an_uncalibrated_photo(client):
 def test_a_file_that_is_not_a_photo_is_refused(client):
     response = client.post("/api/analyze", files={"file": ("notes.txt", b"hello", "text/plain")})
     assert response.status_code == 422
-    assert "JPG or PNG" in response.json()["detail"]
+    assert "JPG, PNG or HEIC" in response.json()["detail"]
 
 
 def test_a_png_is_accepted(client):
@@ -296,6 +317,28 @@ def test_a_png_is_accepted(client):
     assert response.status_code == 200
     assert response.json()["synthetic"] is False
     assert client.get(response.json()["url"]).headers["content-type"] == "image/jpeg"
+
+
+def test_an_iphone_heic_photo_is_accepted(client):
+    import io
+
+    import cv2
+    import numpy as np
+    import pillow_heif
+    from PIL import Image
+
+    canvas = np.full((400, 600, 3), 225, dtype=np.uint8)
+    cv2.circle(canvas, (300, 200), 50, (60, 90, 120), -1)
+    heic = io.BytesIO()
+    pillow_heif.from_pillow(Image.fromarray(canvas[:, :, ::-1])).save(heic, quality=90)
+    response = client.post("/api/analyze", files={"file": ("IMG_0001.HEIC", heic.getvalue(), "image/heic")})
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["width"], body["height"]) == (600, 400)
+    assert len([d for d in body["detections"] if d["cls"] != "ignore"]) == 1
+    stored = client.get(body["url"])
+    assert stored.headers["content-type"] == "image/jpeg"
+    assert cv2.imdecode(np.frombuffer(stored.content, np.uint8), cv2.IMREAD_COLOR).shape == (400, 600, 3)
 
 
 def test_save_refusals(client):
@@ -429,6 +472,33 @@ def test_floor_on_an_empty_database_does_not_crash():
         assert test_client.get("/api/checks").json() == {"checks": []}
         assert test_client.get("/api/decisions").json()["counts"]["all"] == 0
         assert test_client.get("/api/photos/tree").json() == {"rooms": []}
+
+
+def test_a_pilot_with_no_example_data_gets_empty_answers_not_errors():
+    db.init_db()
+    db.drop_hatchery_tables()
+    db.init_db()
+    with TestClient(app) as test_client:
+        assert test_client.get("/api/tanks").json() == {"tanks": []}
+        advisor = test_client.get("/api/advisor")
+        assert advisor.status_code == 200, advisor.text
+        page = advisor.json()
+        assert page["seeded"] is False and page["risks"] == [] and page["opportunities"] == []
+        assert page["headline"] == "Nothing to act on right now" and page["forecast"]["rows"] == []
+        assert test_client.get("/api/decisions", params={"status": "pending"}).json()["groups"] == []
+        assert test_client.get("/api/claude/status").status_code == 200
+        settings = test_client.get("/api/settings").json()
+        assert settings["show_doses"] is False and settings["microscope_presets"] == []
+        assert test_client.get("/api/tanks/T-01").status_code == 404
+        assert test_client.get("/api/checks/1").status_code == 404
+        # A photo can still be tried out; saving it needs a tank
+        with DEMO_PHOTO.open("rb") as handle:
+            analysis = test_client.post("/api/analyze", files={"file": ("t03-today.jpg", handle, "image/jpeg")})
+        assert analysis.status_code == 200, analysis.text
+        unsaved = test_client.post("/api/checks", json=_save_payload(analysis.json(), {}))
+        assert unsaved.status_code == 422 and unsaved.json()["detail"] == "No tank called T-03."
+        refused = test_client.patch("/api/settings", json={"show_doses": True})
+        assert refused.status_code == 422 and refused.json()["detail"] == "No hatchery set up yet."
 
 
 def test_analyze_returns_the_fields_the_spec_names(client):

@@ -5,13 +5,16 @@ import hashlib
 import json
 import time
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
+import numpy as np
+import pillow_heif
 
 from app import config
 from app.analysis.engine import analyze, decode_image
-from app.analysis.models import AnalysisResult
+from app.analysis.models import AnalysisResult, Calibration
 from app.analysis.summary import summarize
 
 
@@ -82,6 +85,26 @@ def clean_old_uploads(now: float | None = None) -> int:
     return removed
 
 
+def decode_upload(data: bytes) -> np.ndarray | None:
+    """A BGR array from JPEG or PNG bytes, or from HEIC or HEIF (an iPhone's default). None when it isn't a photo."""
+    image = decode_image(data)
+    if image is not None or not pillow_heif.is_supported(data):
+        return image
+    try:
+        rgb = pillow_heif.open_heif(data, convert_hdr_to_8bit=True).to_pillow().convert("RGB")
+    except (ValueError, RuntimeError):
+        return None
+    return cv2.cvtColor(np.asarray(rgb), cv2.COLOR_RGB2BGR)
+
+
+def _engine_params(settings: dict | None) -> config.EngineParams:
+    """The engine's defaults, with this hatchery's counting chamber."""
+    cfg = settings or config.DEFAULTS
+    return replace(
+        config.DEFAULT_ENGINE, grid_square_um=float(cfg["grid_square_um"]), chamber_depth_mm=float(cfg["chamber_depth_mm"])
+    )
+
+
 def _preset_scale(settings: dict | None) -> float | None:
     presets = (settings or {}).get("microscope_presets") or {}
     if len(presets) == 1:
@@ -104,9 +127,9 @@ def _scale_meta(result: AnalysisResult) -> dict:
 
 def store_and_analyze(data: bytes, filename: str | None, settings: dict | None = None) -> tuple[str, dict, AnalysisResult]:
     """Save an upload and analyze it. Runs in a worker thread: this is CPU work."""
-    image = decode_image(data)
+    image = decode_upload(data)
     if image is None:
-        raise NotAPhoto("That file isn't a photo Thetis can read. Use a JPG or PNG.")
+        raise NotAPhoto("That file isn't a photo Thetis can read. Use a JPG, PNG or HEIC.")
     clean_old_uploads()
     config.uploads_dir().mkdir(parents=True, exist_ok=True)
 
@@ -123,7 +146,7 @@ def store_and_analyze(data: bytes, filename: str | None, settings: dict | None =
         image = decode_image(encoded.tobytes())
 
     preset = _preset_scale(settings)
-    result = analyze(image, um_per_px=preset, calibration="preset")
+    result = analyze(image, um_per_px=preset, calibration="preset", params=_engine_params(settings))
     meta = {
         "token": token,
         "filename": filename,
@@ -135,15 +158,16 @@ def store_and_analyze(data: bytes, filename: str | None, settings: dict | None =
     return token, meta, result
 
 
-def reanalyze_with_scale(token: str, um_per_px: float) -> tuple[dict, AnalysisResult]:
-    """Run the analysis again with a scale the user drew by hand."""
+def reanalyze_with_scale(token: str, um_per_px: float, settings: dict | None = None,
+                         calibration: Calibration = "manual") -> tuple[dict, AnalysisResult]:
+    """Run the analysis again with a scale the user drew by hand, or a microscope preset they picked."""
     meta = read_meta(token)
     if meta is None:
         raise FileNotFoundError(token)
     image = cv2.imread(str(image_path(token)), cv2.IMREAD_COLOR)
     if image is None:
         raise FileNotFoundError(token)
-    result = analyze(image, um_per_px=um_per_px, calibration="manual")
+    result = analyze(image, um_per_px=um_per_px, calibration=calibration, params=_engine_params(settings))
     meta = meta | _scale_meta(result)
     _write_meta(token, meta)
     return meta, result

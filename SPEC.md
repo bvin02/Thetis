@@ -235,7 +235,7 @@ Same shell. Breadcrumb "Northwind Shellfish / New check". The panel body has two
   prefilled from `?tank` or the Floor selection.
 - "Sampled at" (datetime-local, default now).
 - Drop zone: white, `1.5px dashed #C7CFD4`, radius 12. It reads "Drop microscope photos here, or
-  choose files" with "JPG or PNG · one photo per field of view", and has a ghost button **Use a
+  choose files" with "JPG, PNG or HEIC · one photo per field of view", and has a ghost button **Use a
   sample slide**. That button opens a menu of `fixtures/slides` and `fixtures/demo` photos,
   each labelled "Synthetic".
 - A dropped or chosen file whose SHA-256 matches a file in those folders is marked
@@ -491,9 +491,11 @@ All numbers above live in `EngineParams` in `config.py`.
      group's argmax.
 
    An axis is valid when it has ≥ 2 lines, spacing CV < 5% and spacing ≥ 100 px. If both axes are
-   valid they must agree within 5% (average them). Then `um_per_px = 1000 / spacing`, converted to
-   original px. Works when the grid is within about 1° of the image axes.
-2. **Preset**: `settings.microscope_presets` (name → µm/px).
+   valid they must agree within 5% (average them). Then `um_per_px = grid_square_um / spacing`, converted to
+   original px. Works when the grid is within about 1° of the image axes. `grid_square_um` is a hatchery setting
+   (1,000 by default), as is the chamber depth below.
+2. **Preset**: `settings.microscope_presets` (name → µm/px). With exactly one preset, it's used whenever no grid is
+   in view. With more, the tech picks one on New check.
 3. **Manual**: the user draws a line over a known distance.
 4. **None**: sizes stay in px, and stage and growth are not computed for that check.
 
@@ -839,6 +841,9 @@ Uploads waiting to be saved go to `data/uploads/` and are deleted after 24 h.
 | `POST /batches`, `POST /batches/{id}/close` | Start or close a batch |
 | `POST /analyze` (multipart `file`) | Save the upload and analyze it → `{token, width, height, um_per_px, calibration, photo_volume_ml, detections, summary}` |
 | `GET /samples`, `POST /samples/{name}/analyze` | List and analyze the synthetic photos in `fixtures/slides` and `fixtures/demo` |
+| `POST /analyze/{token}/scale` | `{um_per_px}` drawn by hand, or `{preset}` by name → the photo analyzed again with that scale (a grid in view still wins) |
+| `GET /settings`, `PATCH /settings` | The hatchery's `show_doses`, `grid_square_um`, `chamber_depth_mm` and microscope presets; PATCH changes the first three |
+| `PUT /settings/presets/{name}`, `DELETE /settings/presets/{name}` | `{um_per_px}`: save, replace or delete a microscope preset |
 | `POST /summarize` | `{detections, um_per_px, photo_volume_ml, sample}` → summary and estimate (used live while correcting) |
 | `POST /checks` | `{tank_id, sampled_at, photos:[{token, detections}], sample:{bucket_l, concentration}, water, notes}` → `{check_id, level, pattern, new_decisions}` |
 | `GET /checks`, `GET /checks/{id}` | List (filters: tank, room); one check with photos, detections and snapshot |
@@ -1114,6 +1119,9 @@ the plant's chemicals only.
 - Target: `buffer_target_omega` (3). Shown per 1,000 L and across the line's running tanks, with the effect on Ω and pH,
   a note to try it in a jar, and the product's handling warning.
 - Products: sodium carbonate, sodium hydroxide, sodium bicarbonate. The plant's choice lives in `settings.plant`.
+- Off by default (`settings.show_doses`), because the doses haven't been tried on real water. Until a hatchery has
+  reviewed them and turns this on, the buffer step names the product and says dose guidance is off, with no amounts.
+  The example hatchery turns it on.
 
 ### 16.4 Yield suggestions
 | Suggestion | When | Source |

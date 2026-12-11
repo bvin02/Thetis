@@ -8,7 +8,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from app import config, db
-from app.api import advisor, checks, claude, decisions, floor, photos, setup, tanks
+from app.api import advisor, checks, claude, decisions, floor, photos, settings, setup, tanks
 from app.services.uploads import clean_old_uploads
 
 
@@ -38,6 +38,7 @@ app.include_router(checks.router)
 app.include_router(claude.router)
 app.include_router(photos.router)
 app.include_router(setup.router)
+app.include_router(settings.router)
 
 # Only photo folders are public. The database in the same data folder is not.
 config.photos_dir().mkdir(parents=True, exist_ok=True)

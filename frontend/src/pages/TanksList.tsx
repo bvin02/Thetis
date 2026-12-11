@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useFloor } from '../api/hooks'
 import { TopBar } from '../components/shell/TopBar'
 import { StartBatchDialog } from '../components/tank/BatchDialogs'
-import { ErrorState, LevelSwatch, LoadingState } from '../components/ui'
+import { ErrorState, LevelSwatch, LoadingState, NoTanksState } from '../components/ui'
 import { LEVEL } from '../lib/levels'
 
 const COLUMNS = '132px minmax(0, 1.2fr) minmax(0, 1fr) 84px 80px minmax(0, 1.1fr)'
@@ -40,6 +40,7 @@ export default function TanksListPage() {
 
   if (query.isError) return <><TopBar crumbs={['Tanks']} /><ErrorState error={query.error} onRetry={() => query.refetch()} /></>
   if (!query.data) return <><TopBar crumbs={['Tanks']} /><LoadingState /></>
+  if (query.data.tanks.length === 0) return <><TopBar crumbs={['Tanks']} /><NoTanksState /></>
   const tanks = query.data.tanks.filter((t) => !room || t.room_id === room)
 
   return (
