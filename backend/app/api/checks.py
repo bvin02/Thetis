@@ -118,12 +118,17 @@ def summarize_detections(body: SummarizeRequest, session: Session = Depends(get_
     )
 
 
+def water_field(key: str):
+    low, high = config.WATER_LIMITS[key]
+    return Field(default=None, ge=low, le=high)
+
+
 class Water(BaseModel):
-    temp_c: float | None = Field(default=None, ge=-5, le=60)
-    salinity_ppt: float | None = Field(default=None, ge=0, le=60)
-    ph: float | None = Field(default=None, ge=0, le=14)
-    omega_arag: float | None = Field(default=None, ge=0, le=20)
-    do_mgl: float | None = Field(default=None, ge=0, le=40)
+    temp_c: float | None = water_field("temp_c")
+    salinity_ppt: float | None = water_field("salinity_ppt")
+    ph: float | None = water_field("ph")
+    omega_arag: float | None = water_field("omega_arag")
+    do_mgl: float | None = water_field("do_mgl")
 
 
 class CheckPhoto(BaseModel):

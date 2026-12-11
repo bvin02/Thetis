@@ -23,6 +23,8 @@ def tank_blocker(session: Session, tank_id: str) -> str | None:
         return f"{tank_id} has batches in its history, so it can't be deleted."
     if _count(session, models.Decision.tank_id, tank_id):
         return f"{tank_id} has decisions in its history, so it can't be deleted."
+    if _count(session, models.WaterReading.tank_id, tank_id):
+        return f"{tank_id} has water readings in its history, so it can't be deleted."
     return None
 
 
@@ -40,6 +42,8 @@ def line_blocker(session: Session, line_id: str) -> str | None:
         return f"This line feeds {join_names(tanks)}. Move {'it' if len(tanks) == 1 else 'them'} to another line first."
     if _count(session, models.Decision.line_id, line_id):
         return "This line has decisions in its history, so it can't be deleted."
+    if _count(session, models.WaterReading.line_id, line_id):
+        return "This line has water readings in its history, so it can't be deleted."
     return None
 
 

@@ -71,6 +71,18 @@ PRESET_NAME_MAX_CHARS = 40
 UPLOAD_MAX_AGE_H = 24
 UPLOAD_MAX_BYTES = 40 * 1024 * 1024
 FUTURE_SAMPLE_TOLERANCE_S = 300  # a clock a few minutes off shouldn't block a save
+# A water value outside these can't be a reading. The check form and the water log both refuse it.
+WATER_LIMITS: dict[str, tuple[float, float]] = {
+    "temp_c": (-5.0, 60.0),
+    "salinity_ppt": (0.0, 60.0),
+    "ph": (0.0, 14.0),
+    "omega_arag": (0.0, 20.0),
+    "do_mgl": (0.0, 40.0),
+    "alkalinity_umol_kg": (0.0, 10000.0),
+}
+WATER_LOG_MAX_BYTES = 5 * 1024 * 1024
+WATER_LOG_MAX_ROWS = 20000
+WATER_LOG_PREVIEW_ROWS = 20
 ENGINE_VERSION = "cv-0.1"
 RULES_VERSION = "rules-0.1"
 
@@ -201,7 +213,7 @@ DEFAULTS: dict = {
     # Line alerts and actions
     "line_alert_min_tanks": 2,
     "line_alert_window_days": 3,
-    "line_reading_window_h": 24,  # readings older than this don't fill gaps in a line's latest water values
+    "line_reading_window_h": 24,  # readings older than this don't fill gaps in a line's or a tank's latest water values
     "discard_dead_pct": 40.0,
     # Save-time estimate warning
     "overstock_warning_ratio": 1.1,
@@ -218,6 +230,8 @@ DEFAULTS: dict = {
     "dose_valid_temp_c": (0.0, 40.0),
     "dose_valid_ph": (6.5, 9.5),
     "dose_valid_omega": (0.05, 15.0),
+    # Water-log alkalinity outside this is a typo or another unit (mg/L as CaCO3 is about 50 times smaller)
+    "plausible_alkalinity_umol_kg": (500.0, 5000.0),
     # Advisor: yield. Guidance figures are from FAO Fisheries Technical Paper 471 (Helm & Bourne, 2004).
     "eyed_um": 260.0,
     "density_limit_per_l": 20000.0,  # §5.1.3: top of the 15,000 to 20,000 per L range for oyster D-larvae
