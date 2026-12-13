@@ -13,6 +13,7 @@ from app.main import app
 from app.rules import compare
 from app.rules.lab import kind_of_test, log_count, read_count
 from app.seed import run_seed
+from app.services.run_import import read_sign, run_field_for
 
 
 @pytest.fixture()
@@ -235,3 +236,82 @@ def test_lab_rows_saved_before_counts_were_read_are_read_in_the_comparison(clien
     assert detail["labs"][0]["count"] == 90 and detail["labs"][0]["test_kind"] == "vibrio"
     factor = _factor(client.get("/api/runs/compare").json(), "lab:vibrio")
     assert (factor["median_good_text"], factor["median_bad_text"]) == ("1.95", "2.95")
+
+
+# ---------------------------------------------------------------- the run sheet
+
+
+@pytest.mark.parametrize(("header", "expected"), [
+    ("Vibrio CFU/mL", "bacteria"), ("TCBS count", "bacteria"), ("Total bacteria", "bacteria"), ("Marine agar", "bacteria"),
+    ("Algae lipid %", "algae_lipid"), ("Lipid (%)", "algae_lipid"), ("Protein %", "algae_protein"), ("Carbs %", "algae_carb"),
+    ("Stopped feeding", "feeding_stopped"), ("Feeding stopped day", "feeding_stopped"), ("Empty guts day", "feeding_stopped"),
+    ("Stalled", "stalled"), ("Stalled development", "stalled"), ("Gutballs", "gutballs"), ("Gut balls", "gutballs"),
+    ("Gutballs day", "gutballs"), ("Algae", "algae"), ("Feed", "algae"), ("Crash day", "crash_day"),
+])
+def test_sign_and_lab_headers(header, expected):
+    assert run_field_for(header) == expected
+
+
+@pytest.mark.parametrize(("text", "read"), [
+    ("yes", (True, None)), ("Y", (True, None)), ("x", (True, None)), ("day 4", (True, 4)), ("d4", (True, 4)),
+    ("4", (True, 4)), ("yes d4", (True, 4)), ("y (day 4)", (True, 4)), ("4 days", (True, 4)), ("no", (False, None)),
+    ("N", (False, None)), ("", (None, None)), ("-", (None, None)),
+])
+def test_signs_as_staff_write_them(text, read):
+    assert read_sign(text) == read
+
+
+def test_an_unreadable_sign_is_an_error():
+    for text in ("maybe", "some", "day four"):
+        with pytest.raises(ValueError):
+            read_sign(text)
+
+
+SIGNS_SHEET = (
+    "Run,Tank,Spawned,End date,Outcome,Vibrio CFU/mL,TCBS count,Algae,Lipid %,Protein %,Stopped feeding,Stalled,Gut balls\n"
+    "Q1,T-01,3/2/2026,3/20/2026,good,120,<10,Iso + Chaet,21,38,,no,no\n"
+    "Q2,T-02,3/9/2026,3/16/2026,crashed,2.4e3,TNTC,,17.5%,40,d3,yes,x\n"
+    "Q3,T-03,3/16/2026,3/25/2026,poor,high,3 days,Iso,120,,yes,maybe,day 5\n"
+)
+
+
+def _upload(client: TestClient, path: str, data: bytes):
+    return client.post(f"/api/runs/{path}", files={"file": ("runs.csv", data, "text/csv")})
+
+
+def test_the_run_sheet_carries_counts_algae_shares_and_signs(client):
+    preview = _upload(client, "preview", SIGNS_SHEET.encode()).json()
+    fields = {c["header"]: c["field"] for c in preview["columns"]}
+    assert fields["Vibrio CFU/mL"] == fields["TCBS count"] == "bacteria" and fields["Gut balls"] == "gutballs"
+    rows = {r["code"]: r for r in preview["rows"]}
+    assert rows["Q1"]["labs"] == [{"test": "Vibrio CFU/mL", "result": "120 CFU/mL"}, {"test": "TCBS count", "result": "<10"}]
+    assert rows["Q2"]["signs"] == {"feeding_stopped_day": 3, "stalled_development": True, "gutballs_seen": True}
+    assert rows["Q2"]["algae_pct"] == {"lipid_pct": 17.5, "protein_pct": 40}
+    assert rows["Q3"]["signs"] == {"gutballs_seen": True, "gutballs_day": 5}
+    problems = {(p["row"], p["column"]): p for p in preview["problems"]}
+    assert problems[(3, "TCBS count")]["message"].startswith("'TNTC' is too many to count")
+    assert problems[(4, "Vibrio CFU/mL")]["message"].startswith("'high' isn't a count")
+    assert problems[(4, "Stalled")]["kind"] == "left_out" and problems[(4, "Stopped feeding")]["kind"] == "left_out"
+    assert problems[(4, "Algae lipid %")]["kind"] == "left_out"
+
+    import_id = _upload(client, "import", SIGNS_SHEET.encode()).json()["import_id"]
+    with Session(db.get_engine()) as session:
+        runs = {b.code: b for b in session.exec(select(models.Batch).where(models.Batch.import_id == import_id))}
+        q2, q3 = runs["Q2"], runs["Q3"]
+        assert (q2.feeding_stopped_day, q2.stalled_development, q2.gutballs_seen, q2.gutballs_day) == (3, True, True, None)
+        assert q3.note == ("As written on the sheet: Algae lipid %: 120; Stopped feeding: yes; Stalled: maybe.")
+        assert q3.stalled_development is None and q3.feeding_stopped_day is None
+        labs = session.exec(select(models.LabResult).where(models.LabResult.batch_id == q2.id)
+                            .order_by(models.LabResult.id)).all()
+        assert [(lab.test_kind, lab.count, lab.count_unit, lab.count_flag) for lab in labs] == [
+            ("vibrio", 2400, "CFU/mL", None), ("tcbs", None, None, "tntc")]
+        assert labs[0].sampled_on == q2.spawn_date and "no sample date" in labs[0].note
+        feed = session.exec(select(models.AlgaeFeed).where(models.AlgaeFeed.batch_id == q2.id)).one()
+        assert (feed.species_or_strain, feed.lipid_pct, feed.protein_pct) == ("Not named on the sheet", 17.5, 40)
+    result = client.get("/api/runs/compare").json()
+    algae = next(f for f in result["factors"] if f["key"] == "algae")
+    assert {r["value"] for r in algae["rows"]} == {"Chaet + Iso", "Iso"}  # the placeholder isn't an algae
+    assert client.delete(f"/api/runs/imports/{import_id}").status_code == 204
+    with Session(db.get_engine()) as session:
+        assert session.exec(select(models.LabResult)).all() == [] and session.exec(select(models.AlgaeFeed)).all() == []
+        assert not session.exec(select(models.Batch).where(models.Batch.code.in_(["Q1", "Q2", "Q3"]))).all()
