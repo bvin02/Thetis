@@ -1,0 +1,6 @@
+﻿# EXAMPLE DATA: made up for tests. One intake's twice-daily sheet, tab-separated and saved with a BOM. The dates have no year; the title gives it.
+Intake log 2026
+Date	Temp AM	Temp PM	Sal AM	Sal PM	pH AM	pH PM	DO AM (mg/L)	Notes
+Nov 1	25.1°	25.6°	29.4	29.2	7.92	7.88	7.1	
+Nov 2	25.0	x	29.5	see note	7.90	?	7.0	PM probe in the shop
+Nov 3	24.9 C	25.4	<5	29.1	7.94	7.91	-	

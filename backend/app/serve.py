@@ -6,12 +6,16 @@ so the session cookie is marked Secure.
 """
 from __future__ import annotations
 
+from datetime import datetime
+
 import uvicorn
 
 from app import config
 
 
 def main() -> None:
+    # Times are saved in this process's zone, so say which one, to catch a host left on UTC
+    print(f"Thetis keeps times in {datetime.now().astimezone().tzname()} (set TZ to the hatchery's zone)", flush=True)
     uvicorn.run("app.main:app", host=config.server_host(), port=config.server_port(), proxy_headers=True)
 
 

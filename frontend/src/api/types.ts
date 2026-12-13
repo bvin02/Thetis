@@ -687,7 +687,27 @@ export interface WaterLogSummary {
   notes: string[]
 }
 
-export interface WaterLogPreview extends WaterLogSummary {
+export type DateOrder = 'mdy' | 'dmy' | 'ymd'
+
+/** How an import read its file. */
+export interface SheetSource {
+  kind: 'csv' | 'xlsx'
+  sheet: string | null
+  sheets: string[]  // every sheet in a workbook, to choose another
+  delimiter: string | null  // "commas", "semicolons" or "tabs"
+  encoding: string | null
+  header_rows: number[]
+  units_row: number | null
+}
+
+export interface SheetReading {
+  source: SheetSource
+  date_order: DateOrder
+  date_order_how: 'chosen' | 'detected' | 'assumed' | 'not_needed'
+  date_order_note: string | null
+}
+
+export interface WaterLogPreview extends WaterLogSummary, SheetReading {
   columns: WaterLogColumn[]
   rows: WaterLogRow[]
 }
@@ -821,9 +841,10 @@ export interface RunSheetSummary {
   tanks_to_create: string[]
   problems: WaterLogProblem[]
   more_problems: number
+  notes: string[]
 }
 
-export interface RunSheetPreview extends RunSheetSummary {
+export interface RunSheetPreview extends RunSheetSummary, SheetReading {
   columns: WaterLogColumn[]
   rows: RunSheetRow[]
 }

@@ -1,0 +1,13 @@
+# EXAMPLE DATA: made up for tests. Not from a real hatchery. A run sheet from a European spreadsheet: semicolons, day-first dates, outcomes and counts typed by hand.
+Larval runs;;;;;;;
+2026 season;;;;;;;
+Batch;Tank;Fert date;Stocked;Outcome;Set;Min pH;Notes
+B01;T-01;13/03/2026;12M;fine;1,2M;7,9;
+B02;T-02;20/03/2026;12 mil;D/C;0;7,7;
+B03;T-04;02/04/2026;1.2e7;dumped day 9;;<7,6;
+B04;T-05;10/04/2026;12,000,000;crash d7;;7,8;smelled off
+B05;T-01;18/04/2026;~11M;set ok;2.400.000;7,95;
+B06;T-02;25/04/2026;lots;poor set;300k;8,0*;
+B07;T-04;3/5/2026;12M;dead;;7,7;
+B08;T-05;May 11;12M;good;350000;7,9;
+B09;T-06;20/05/2026;12M;not good;;7,9;

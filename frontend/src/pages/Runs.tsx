@@ -3,8 +3,9 @@ import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { deleteJSON, postFile } from '../api/client'
 import { useInvalidateAll, useRunImports, useRuns } from '../api/hooks'
-import type { RunImport, RunResult, RunSheetImportResult, RunSheetPreview, RunView, WaterLogProblem } from '../api/types'
+import type { DateOrder, RunImport, RunResult, RunSheetImportResult, RunSheetPreview, RunView, WaterLogProblem } from '../api/types'
 import { Dialog } from '../components/Dialog'
+import { ImportReading, readingFields, SHEET_FILES } from '../components/ImportReading'
 import { Card, Row, RowActions, SmallButton, Table } from '../components/setup/Panels'
 import { TopBar } from '../components/shell/TopBar'
 import { useToast } from '../components/toastContext'
@@ -34,7 +35,11 @@ export function ResultTag({ run }: { run: Pick<RunView, 'result' | 'status'> }) 
   return <span className={run.result === 'good' ? 'text-ink-2' : 'font-medium text-ink'}>{RESULT_TEXT[run.result]}</span>
 }
 
-function Preview({ preview }: { preview: RunSheetPreview }) {
+function Preview({ preview, onSheet, onDateOrder }: {
+  preview: RunSheetPreview
+  onSheet: (sheet: string) => void
+  onDateOrder: (order: DateOrder) => void
+}) {
   const counts = [
     `${preview.rows_read} ${preview.rows_read === 1 ? 'row' : 'rows'} read`,
     `${preview.rows_ready} ready to import`,
@@ -45,6 +50,8 @@ function Preview({ preview }: { preview: RunSheetPreview }) {
   return (
     <div className="flex flex-col gap-4 border-t border-divider pt-4">
       <p className="m-0 text-[13px] font-medium">{counts.join(' · ')}</p>
+      <ImportReading reading={preview} idPrefix="runs" onSheet={onSheet} onDateOrder={onDateOrder} />
+      {preview.notes.map((note) => <p key={note} className="m-0 text-[13px] text-ink-3">{note}</p>)}
       {preview.tanks_to_create.length > 0 && (
         <p className="m-0 text-[13px] text-ink-3">
           New tanks to add, with no place on the floor plan: <span className="text-ink">{preview.tanks_to_create.join(', ')}</span>.
@@ -119,15 +126,18 @@ function Preview({ preview }: { preview: RunSheetPreview }) {
 function ImportCard() {
   const [file, setFile] = useState<File | null>(null)
   const [createTanks, setCreateTanks] = useState(true)
+  const [sheet, setSheet] = useState('')
+  const [dateOrder, setDateOrder] = useState('')
   const input = useRef<HTMLInputElement | null>(null)
   const invalidate = useInvalidateAll()
   const toast = useToast()
-  const fields = (create: boolean) => ({ create_tanks: create ? 'true' : 'false' })
+  type Options = { create: boolean; sheet: string; dateOrder: string }
+  const fields = (options: Options) => ({ create_tanks: options.create ? 'true' : 'false', ...readingFields(options.sheet, options.dateOrder) })
   const preview = useMutation({
-    mutationFn: ({ chosen, create }: { chosen: File; create: boolean }) => postFile<RunSheetPreview>('/api/runs/preview', chosen, fields(create)),
+    mutationFn: ({ chosen, ...options }: { chosen: File } & Options) => postFile<RunSheetPreview>('/api/runs/preview', chosen, fields(options)),
   })
   const save = useMutation({
-    mutationFn: () => postFile<RunSheetImportResult>('/api/runs/import', file as File, fields(createTanks)),
+    mutationFn: () => postFile<RunSheetImportResult>('/api/runs/import', file as File, fields({ create: createTanks, sheet, dateOrder })),
     onSuccess: async (result) => {
       await invalidate()
       const saved = `${result.rows_saved} ${result.rows_saved === 1 ? 'run' : 'runs'}`
@@ -143,30 +153,40 @@ function ImportCard() {
   const choose = (chosen: File | undefined) => {
     if (!chosen) return
     setFile(chosen)
+    setSheet('')
+    setDateOrder('')
     save.reset()
-    preview.mutate({ chosen, create: createTanks })
+    preview.mutate({ chosen, create: createTanks, sheet: '', dateOrder: '' })
   }
   const changeCreate = (create: boolean) => {
     setCreateTanks(create)
-    if (file) preview.mutate({ chosen: file, create })
+    if (file) preview.mutate({ chosen: file, create, sheet, dateOrder })
+  }
+  const changeSheet = (next: string) => {
+    setSheet(next)
+    if (file) preview.mutate({ chosen: file, create: createTanks, sheet: next, dateOrder })
+  }
+  const changeDateOrder = (next: string) => {
+    setDateOrder(next)
+    if (file) preview.mutate({ chosen: file, create: createTanks, sheet, dateOrder: next })
   }
   const ready = preview.data?.rows_ready ?? 0
   return (
     <Card
       title="Import a past season"
-      note="A CSV with one row per run. Columns are matched by name: Run, Tank, Spawn date, End date, Broodstock, Stocked, Set, Outcome, Crash day, Algae and Notes. Other columns keep their own name. Nothing is saved until you press Import."
+      note="A CSV or Excel file with one row per run. Columns are matched by name: Run, Tank, Spawn date, End date, Broodstock, Stocked, Set, Outcome, Crash day, Algae and Notes. Other columns keep their own name. Nothing is saved until you press Import."
     >
       <div className="flex flex-col gap-4 p-4">
         <div className="grid grid-cols-2 gap-3 max-[660px]:grid-cols-1">
           <Field id="runs-file" label="File">
             <span className="flex min-w-0 items-center gap-2">
               <button id="runs-file" type="button" className="ghost flex-none max-[660px]:!h-11" onClick={() => input.current?.click()}>
-                Choose a CSV
+                Choose a file
               </button>
               <span className="min-w-0 truncate text-[13px] text-ink-3">{file ? file.name : 'No file chosen'}</span>
             </span>
             <input
-              ref={input} type="file" accept=".csv,.txt,text/csv" hidden
+              ref={input} type="file" accept={SHEET_FILES} hidden
               onChange={(event) => {
                 choose(event.target.files?.[0])
                 event.target.value = ''
@@ -181,7 +201,7 @@ function ImportCard() {
 
         {preview.isPending && <p role="status" className="m-0 flex items-center gap-2 text-[13px] text-ink-3"><Spinner />Reading the file…</p>}
         {preview.isError && <p role="alert" className="m-0 text-[13px] text-critical-text">{errorText(preview.error, "Couldn't read that file.")}</p>}
-        {preview.data && !preview.isPending && <Preview preview={preview.data} />}
+        {preview.data && !preview.isPending && <Preview preview={preview.data} onSheet={changeSheet} onDateOrder={changeDateOrder} />}
 
         {preview.data && !preview.isPending && (
           <div className="flex flex-wrap items-center justify-end gap-3">

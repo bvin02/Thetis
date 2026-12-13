@@ -16,22 +16,11 @@ from sqlmodel import Session, select
 
 from app import config, models
 from app.rules.text import fmt_when
+from app.services import sheets
 from app.services.setup import tank_blocker
-from app.services.water_log import (
-    _EMPTY,
-    _NAME_WORDS,
-    Places,
-    Problem,
-    _blank,
-    _comment,
-    _decode,
-    _place_key,
-    _records,
-    _tokens,
-    extra_key,
-    parse_date,
-    parse_number,
-)
+from app.services.sheets import EMPTY as _EMPTY
+from app.services.sheets import MissingYear, SheetError
+from app.services.water_log import _NAME_WORDS, Places, Problem, _place_key, _tokens, extra_key
 
 FIELD_LABELS = {
     "code": "Run", "tank": "Tank", "spawn_date": "Spawn date", "end_date": "End date", "broodstock": "Broodstock",
@@ -39,7 +28,7 @@ FIELD_LABELS = {
     "note": "Note", "species": "Species",
 }
 MAX_PROBLEMS = 200
-HEADER_SEARCH_ROWS = 10
+NOTE_MAX_CHARS = 1000
 
 # Words a sheet uses for how a run went: (result, outcome). The outcome is set only when the word says how it ended.
 RESULT_WORDS: dict[str, tuple[str, str | None]] = {
@@ -47,18 +36,24 @@ RESULT_WORDS: dict[str, tuple[str, str | None]] = {
     "normal": ("good", None), "set well": ("good", "moved_to_setting"), "set": ("good", "moved_to_setting"),
     "moved to setting": ("good", "moved_to_setting"), "to setting": ("good", "moved_to_setting"),
     "eyed": ("good", "moved_to_setting"), "harvested": ("good", "harvested"),
+    "set ok": ("good", "moved_to_setting"), "set good": ("good", "moved_to_setting"),
+    "set fine": ("good", "moved_to_setting"), "good set": ("good", "moved_to_setting"),
     "poor": ("poor", None), "slow": ("poor", None), "weak": ("poor", None), "low set": ("poor", None),
-    "bad": ("poor", None), "poor set": ("poor", None),
+    "bad": ("poor", None), "poor set": ("poor", None), "set poor": ("poor", None), "set low": ("poor", None),
     "crash": ("crashed", "crashed"), "crashed": ("crashed", "crashed"), "died": ("crashed", "crashed"),
     "die off": ("crashed", "crashed"), "dieoff": ("crashed", "crashed"), "lost": ("crashed", "crashed"),
+    "dead": ("crashed", "crashed"), "all dead": ("crashed", "crashed"),
     "failed": ("crashed", None), "fail": ("crashed", None),
     "dumped": ("crashed", "discarded"), "dump": ("crashed", "discarded"), "discarded": ("crashed", "discarded"),
     "discard": ("crashed", "discarded"), "tossed": ("crashed", "discarded"),
+    # "D/C": discarded (some sheets mean discontinued; either way the run was ended early)
+    "d c": ("crashed", "discarded"), "dc": ("crashed", "discarded"),
 }
+_NEGATIONS = {"no", "not", "never", "without"}
 RESULT_TEXT = {"good": "Good", "poor": "Poor", "crashed": "Crashed"}
 
 
-class RunSheetError(ValueError):
+class RunSheetError(SheetError):
     """Something about the file the user can fix. Becomes a 422 with this message."""
 
 
@@ -87,7 +82,8 @@ def run_field_for(header: str) -> str | None:
         return "tank"
     if words & {"crash", "crashed"} and words & {"day", "days"}:
         return "crash_day"
-    if words & {"spawn", "spawned", "spawning"} or tokens in (["start"], ["start", "date"], ["started"], ["date", "started"]):
+    if words & {"spawn", "spawned", "spawning", "fert", "fertilized", "fertilised", "fertilization", "fertilisation"} or (
+            tokens in (["start"], ["start", "date"], ["started"], ["date", "started"])):
         if words & {"count", "number", "eggs", "females", "males"}:
             return None
         return "spawn_date"
@@ -119,21 +115,22 @@ class Column:
     extra_key: str | None = None
     numeric: bool = False
     note: str | None = None
+    decimal_comma: bool = True
 
 
-def _mostly_numbers(cells: list[str]) -> bool:
+def _mostly_numbers(cells: list[str], decimal_comma: bool = True) -> bool:
     filled = [c for c in cells if c.strip().lower() not in _EMPTY]
     numbers = 0
     for cell in filled:
         try:
-            parse_number(cell)
+            sheets.read_number(cell, decimal_comma=decimal_comma)
             numbers += 1
         except ValueError:
             pass
     return bool(filled) and numbers * 2 > len(filled)
 
 
-def _columns(headers: list[str], body: list[list[str]]) -> list[Column]:
+def _columns(headers: list[str], body: list[list[str]], delimiter: str | None = None) -> list[Column]:
     columns: list[Column] = []
     taken: set[str] = set()
     keys: set[str] = set()
@@ -141,20 +138,24 @@ def _columns(headers: list[str], body: list[list[str]]) -> list[Column]:
         name = header.strip()
         cells = [row[index] for row in body if index < len(row)]
         kind = run_field_for(name)
-        column = Column(index=index, header=name, field=kind)
+        column = Column(index=index, header=name, field=kind, decimal_comma=sheets.column_decimal_comma(cells, delimiter))
+        # A second outcome or date column often says something the first doesn't, so it's kept, not dropped
+        second = bool(name) and kind in taken
         if not name:
             column.field, column.note = None, "No header, so it was ignored."
-        elif kind in taken:
-            column.field, column.note = None, f"A second {FIELD_LABELS[kind]} column, so it was ignored."
-        elif kind == "algae" and _mostly_numbers(cells):
+        elif second:
+            column.field = None
+        elif kind == "algae" and _mostly_numbers(cells, column.decimal_comma):
             kind = column.field = None  # an amount of feed, not what was fed: kept as a number below
-        if column.field is None and name and column.note is None:
+        if column.field is None and name:
             key = extra_key(name)
             while key in keys:
                 key += "_2"
             keys.add(key)
-            column.field, column.extra_key, column.numeric = "extra", key, _mostly_numbers(cells)
-            column.note = f"Kept as {key}{' (numbers)' if column.numeric else ' (text)'}."
+            column.field, column.extra_key = "extra", key
+            column.numeric = _mostly_numbers(cells, column.decimal_comma)
+            kept = f"kept as {key} ({'numbers' if column.numeric else 'text'})"
+            column.note = f"A second {FIELD_LABELS[kind]} column, so it was {kept}." if second else f"K{kept[1:]}."
         if column.field and column.field != "extra":
             taken.add(column.field)
         columns.append(column)
@@ -164,20 +165,34 @@ def _columns(headers: list[str], body: list[list[str]]) -> list[Column]:
 # ---------------------------------------------------------------- cells
 
 
-def parse_count(text: str) -> int | None:
-    """1200000, 1,200,000, 1.2M, 850k, 1.2e6. None for an empty cell; ValueError otherwise."""
-    raw = text.strip().lower().replace(" ", "")
-    if raw in _EMPTY:
-        return None
-    if re.fullmatch(r"\d{1,3}(,\d{3})+", raw):
-        raw = raw.replace(",", "")
-    scale = 1.0
-    if raw[-1:] in ("k", "m"):
-        scale, raw = (1e3 if raw[-1] == "k" else 1e6), raw[:-1]
-    value = float(raw) * scale
-    if value < 0 or value != value or value == float("inf"):
+_SCALES = {"k": 1e3, "thousand": 1e3, "m": 1e6, "mm": 1e6, "mil": 1e6, "mill": 1e6, "million": 1e6, "millions": 1e6,
+           "mio": 1e6, "b": 1e9, "billion": 1e9}
+
+
+def read_count(text: str, decimal_comma: bool = False) -> sheets.Number:
+    """A count as sheets write one: 12000000, 12,000,000, 12.000.000, 12M, 12 mil, 1.2e7, 850k, "~1.2M".
+    Value None for an empty cell; ValueError for anything else."""
+    raw = text.strip()
+    if raw.lower() in _EMPTY:
+        return sheets.Number(None)
+    raw, flag = sheets.strip_marks(raw)
+    match = re.fullmatch(r"([-+]?[\d.,' ]*\d(?:[eE][-+]?\d+)?)\s*([a-zA-Z]*)\.?", raw)
+    if not match or (match[2] and match[2].lower() not in _SCALES):
         raise ValueError(text)
-    return int(round(value))
+    number = match[1].replace(" ", "")
+    # Counts are whole, so "1,200" is twelve hundred even where a comma is the decimal mark
+    if re.fullmatch(r"\d{1,3}(,\d{3})+", number):
+        number = number.replace(",", "")
+    value = sheets.to_float(number, decimal_comma) * _SCALES.get(match[2].lower(), 1.0)
+    if value < 0 or value == float("inf"):
+        raise ValueError(text)
+    return sheets.Number(float(round(value)), flag)
+
+
+def parse_count(text: str, decimal_comma: bool = False) -> int | None:
+    """1200000, 1,200,000, 1.2M, 12 mil, 850k, 1.2e6. None for an empty cell; ValueError otherwise."""
+    value = read_count(text, decimal_comma).value
+    return None if value is None else int(value)
 
 
 def parse_day(text: str) -> int | None:
@@ -191,6 +206,12 @@ def parse_day(text: str) -> int | None:
     return int(match[1])
 
 
+def crash_day_in(text: str) -> int | None:
+    """The day an outcome such as "dumped day 9" or "crash d7" says the run ended on."""
+    match = re.search(r"(?i)(?<![a-z])(?:day|d)\s*(\d{1,3})(?!\d)|(?<!\d)(\d{1,3})\s*days?(?![a-z])", text)
+    return int(match[1] or match[2]) if match else None
+
+
 def _normal(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z ]", " ", text.lower().replace("-", " "))).strip()
 
@@ -202,6 +223,8 @@ def read_result(text: str) -> tuple[str, str | None, str | None] | None:
         return None
     if raw in RESULT_WORDS:
         return (*RESULT_WORDS[raw], None)
+    if set(raw.split()) & _NEGATIONS:
+        return None  # "not good" isn't good, and "no set" could be poor or a crash: the hatchery should say
     for token in raw.split():
         if token in RESULT_WORDS and token != "set":
             return (*RESULT_WORDS[token], f"Read {text.strip()!r} as {RESULT_TEXT[RESULT_WORDS[token][0]].lower()}.")
@@ -249,6 +272,9 @@ class Parsed:
     new_tanks: dict[str, str] = field(default_factory=dict)  # place key -> id of the tank to create
     spellings: dict[str, Counter] = field(default_factory=dict)
     rows_read: int = 0
+    notes: list[str] = field(default_factory=list)
+    source: dict = field(default_factory=dict)
+    dates: sheets.DateOrder = field(default_factory=lambda: sheets.DateOrder("mdy", "not_needed"))
 
     @property
     def new_rows(self) -> list[Row]:
@@ -259,43 +285,71 @@ class Parsed:
         return len({p.row for p in self.problems if p.kind == "skipped"})
 
 
-def parse_sheet(data: bytes, session: Session, *, create_tanks: bool = True, today: date | None = None) -> Parsed:
+def _is_header(cells: list[str]) -> bool:
+    """A header names the spawn date and at least one other column a run sheet keeps. A title such as "Spawning log
+    2026" names only one, so it isn't taken for the header."""
+    kinds = [run_field_for(c) for c in cells if c.strip()]
+    return "spawn_date" in kinds and sum(1 for k in kinds if k) >= 2
+
+
+def parse_sheet(data: bytes, session: Session, *, create_tanks: bool = True, today: date | None = None,
+                filename: str | None = None, sheet: str | None = None, date_order: str | None = None) -> Parsed:
     today = today or date.today()
-    records = [(n, cells) for n, cells in _records(_decode(data)) if not _blank(cells) and not _comment(cells)]
+    try:
+        table = sheets.read_table(data, filename, sheet)
+    except SheetError as error:
+        raise RunSheetError(str(error)) from None
+    records = sheets.content_rows(table)
     if not records:
-        raise RunSheetError("That file has no rows.")
-    header_at = next(
-        (i for i, (_, cells) in enumerate(records[:HEADER_SEARCH_ROWS]) if any(run_field_for(c) == "spawn_date" for c in cells)),
-        None,
-    )
-    if header_at is None:
-        raise RunSheetError("Couldn't find a header row with a Spawn date column. The first row should name the columns.")
-    body = records[header_at + 1:]
+        raise RunSheetError("That file has no rows." if table.kind == "csv" else f"The sheet {table.sheet!r} is empty.")
+    header = sheets.find_header(records, _is_header)
+    if header is None:
+        raise RunSheetError("Couldn't find a header row with a Spawn date column. A row near the top should name the columns.")
+    body = records[header.body_start:]
     if len(body) > config.RUN_SHEET_MAX_ROWS:
         raise RunSheetError(f"That file has more than {config.RUN_SHEET_MAX_ROWS:,} rows. Split it and import each part.")
-    columns = _columns(records[header_at][1], [cells for _, cells in body])
+    columns = _columns(header.cells, [cells for _, cells in body], table.delimiter)
     by_field = {c.field: c for c in columns if c.field and c.field != "extra"}
     for needed in ("tank", "result"):
         if needed not in by_field:
             word = "Tank" if needed == "tank" else "Outcome (or Result)"
             raise RunSheetError(f"Couldn't find a {word} column. Each row needs one.")
 
+    def column_cells(kind: str) -> list[str]:
+        column = by_field.get(kind)
+        return [cells[column.index] for _, cells in body if column and column.index < len(cells)]
+
+    date_cells = column_cells("spawn_date") + column_cells("end_date")
+    try:
+        dates = sheets.detect_order(date_cells, date_order)
+    except SheetError as error:
+        raise RunSheetError(str(error)) from None
+    titles = [c for n, cells in records if n in header.before for c in cells]
+    year = sheets.season_year([*titles, table.sheet or "", filename or ""]) or sheets.full_date_year(date_cells)
+
     places = Places(session)
-    parsed = Parsed(columns=columns)
+    parsed = Parsed(columns=columns, source=table.view(header), dates=dates, notes=sheets.header_notes(header))
 
     def cell(row: list[str], kind: str) -> str:
         column = by_field.get(kind)
         text = row[column.index].strip() if column and column.index < len(row) else ""
         return "" if text.lower() in _EMPTY else text
 
+    no_year = ("has no year, and the file doesn't say which season it is. Add the year, or a title such as "
+               "'2026 season' above the header.")
     for number, cells in body:
         parsed.rows_read += 1
+        kept: list[str] = []  # cells that couldn't be read into their field, kept in the run's note as written
 
         def problem(message: str, column: str | None, kind: str, number=number) -> None:
             parsed.problems.append(Problem(number, column, message, kind))
 
         spawn_text = cell(cells, "spawn_date")
-        spawn = parse_date(spawn_text) if spawn_text else None
+        try:
+            spawn = sheets.read_date(spawn_text, dates.order, year) if spawn_text else None
+        except MissingYear:
+            problem(f"{spawn_text!r} {no_year}", FIELD_LABELS["spawn_date"], "skipped")
+            continue
         if spawn is None:
             message = f"Couldn't read the spawn date {spawn_text!r}." if spawn_text else "No spawn date."
             problem(message, FIELD_LABELS["spawn_date"], "skipped")
@@ -328,32 +382,56 @@ def parse_sheet(data: bytes, session: Session, *, create_tanks: bool = True, tod
             spelling[new_tank_id(tank_text)] += 1
             parsed.new_tanks[tank_key(tank_text)] = spelling.most_common(1)[0][0]
 
+        def keep(kind: str, text: str, message: str, kept=kept) -> None:
+            label = FIELD_LABELS.get(kind, kind)
+            problem(f"{message}, so it was kept in the note.", label, "left_out")
+            kept.append(f"{label}: {text}")
+
         end_date = None
         end_text = cell(cells, "end_date")
         if end_text:
-            end_date = parse_date(end_text)
-            if end_date is None:
-                problem(f"Couldn't read the end date {end_text!r}, so it was left out.", FIELD_LABELS["end_date"], "left_out")
-            elif end_date < spawn:
-                problem("The end date is before the spawn date, so it was left out.", FIELD_LABELS["end_date"], "left_out")
-                end_date = None
-            elif end_date > today:
-                problem("The end date is in the future, so it was left out.", FIELD_LABELS["end_date"], "left_out")
-                end_date = None
+            try:
+                end_date = sheets.read_date(end_text, dates.order, year)
+            except MissingYear:
+                keep("end_date", end_text, f"{end_text!r} has no year")
+            else:
+                if end_date is None:
+                    keep("end_date", end_text, f"Couldn't read the end date {end_text!r}")
+                elif end_date < spawn:
+                    keep("end_date", end_text, "The end date is before the spawn date")
+                    end_date = None
+                elif end_date > today:
+                    keep("end_date", end_text, "The end date is in the future")
+                    end_date = None
 
-        def number_cell(kind: str, read_cell, cells=cells):
+        def number_cell(kind: str, read_cell, cells=cells, kept=kept):
             text = cell(cells, kind)
             if not text:
                 return None
             try:
-                return read_cell(text)
+                value = read_cell(text)
             except ValueError:
-                problem(f"{text!r} isn't a number, so it was left out.", FIELD_LABELS[kind], "left_out")
+                keep(kind, text, f"{text!r} isn't a number")
                 return None
+            if note := value.note(text):
+                problem(note, FIELD_LABELS[kind], "note")
+                kept.append(f"{FIELD_LABELS[kind]}: {text}")
+            return None if value.value is None else int(value.value)
 
-        stocked = number_cell("stocked", parse_count)
-        set_count = number_cell("set_count", parse_count)
-        crash_day = number_cell("crash_day", parse_day)
+        def count(kind: str):
+            column = by_field.get(kind)
+            return number_cell(kind, lambda written: read_count(written, column.decimal_comma))
+
+        stocked = count("stocked")
+        set_count = count("set_count")
+        crash_day = number_cell("crash_day", lambda written: sheets.Number(parse_day(written)))
+        said_day = crash_day_in(result_text) if result == "crashed" else None
+        if said_day is not None and crash_day is None:
+            crash_day = said_day
+            problem(f"Crash day {said_day} was read from the outcome {result_text!r}.", FIELD_LABELS["crash_day"], "note")
+        elif said_day is not None and said_day != crash_day:
+            problem(f"The outcome says day {said_day} and Crash day says {crash_day}; {crash_day} was used.",
+                    FIELD_LABELS["crash_day"], "note")
         if end_date is None and crash_day is not None:
             end_date = spawn + timedelta(days=crash_day)
 
@@ -366,21 +444,26 @@ def parse_sheet(data: bytes, session: Session, *, create_tanks: bool = True, tod
                 continue
             if column.numeric:
                 try:
-                    value = parse_number(text)
+                    value = sheets.read_number(text, decimal_comma=column.decimal_comma)
                 except ValueError:
-                    problem(f"{text!r} isn't a number, so it was left out.", column.header, "left_out")
+                    problem(f"{text!r} isn't a number, so it was kept in the note.", column.header, "left_out")
+                    kept.append(f"{column.header}: {text}")
                     continue
-                if value is not None:
-                    extra[column.extra_key] = value
+                if value.value is not None:
+                    extra[column.extra_key] = value.value
+                if note := value.note(text):
+                    problem(note, column.header, "note")
+                    kept.append(f"{column.header}: {text}")
             else:
                 extra[column.extra_key] = text[:200]
 
+        note = " ".join(filter(None, [cell(cells, "note"), f"As written on the sheet: {'; '.join(kept)}." if kept else ""]))
         code = cell(cells, "code") or f"{tank_text} {spawn.isoformat()}"
         parsed.rows.append(Row(
             row=number, code=code[:40], tank_text=tank_text, tank_id=tank_id, spawn_date=spawn, end_date=end_date,
             result=result, outcome=outcome, broodstock=cell(cells, "broodstock")[:80] or None, stocked=stocked,
             set_count=set_count, crash_day=crash_day, algae=cell(cells, "algae")[:200] or None,
-            note=cell(cells, "note")[:500] or None, species=cell(cells, "species")[:40] or None, extra=extra,
+            note=note[:NOTE_MAX_CHARS] or None, species=cell(cells, "species")[:40] or None, extra=extra,
         ))
 
     _mark_duplicates(parsed, session)
@@ -428,12 +511,34 @@ def _summary(parsed: Parsed) -> dict:
             {"row": p.row, "column": p.column, "message": p.message, "kind": p.kind} for p in problems[:MAX_PROBLEMS]
         ],
         "more_problems": max(len(problems) - MAX_PROBLEMS, 0),
+        "notes": parsed.notes,
     }
 
 
-def preview(session: Session, data: bytes, *, create_tanks: bool = True) -> dict:
-    parsed = parse_sheet(data, session, create_tanks=create_tanks)
+def _line_for_new_tanks(session: Session) -> str | None:
+    """The seawater line new tanks join: the hatchery's only line. With several, which tank is on which is unknown."""
+    lines = session.exec(select(models.Line.id)).all()
+    return lines[0] if len(lines) == 1 else None
+
+
+def _new_tank_line_note(session: Session, parsed: Parsed) -> list[str]:
+    # Without a line, an intake log kept per line never reaches these runs in the comparison
+    if not parsed.new_tanks:
+        return []
+    line_id = _line_for_new_tanks(session)
+    if line_id is not None:
+        line = session.get(models.Line, line_id)
+        return [f"New tanks go on the {line.name if line else line_id} seawater line, so its water log counts for their runs."]
+    return ["New tanks go on no seawater line. Put each on its line in Setup, or only readings logged for the tank "
+            "itself will count for its runs."]
+
+
+def preview(session: Session, data: bytes, *, create_tanks: bool = True, filename: str | None = None,
+            sheet: str | None = None, date_order: str | None = None) -> dict:
+    parsed = parse_sheet(data, session, create_tanks=create_tanks, filename=filename, sheet=sheet, date_order=date_order)
+    parsed.notes.extend(_new_tank_line_note(session, parsed))
     return _summary(parsed) | {
+        "source": parsed.source, **parsed.dates.view(),
         "columns": [
             {"header": c.header, "field": c.field,
              "label": FIELD_LABELS.get(c.field or "") or (c.extra_key if c.field == "extra" else None), "note": c.note}
@@ -456,9 +561,10 @@ def _room_for_new_tanks(session: Session, created_rooms: list[str]) -> str:
     return room_id
 
 
-def commit(session: Session, data: bytes, filename: str | None, *, create_tanks: bool = True) -> dict:
+def commit(session: Session, data: bytes, filename: str | None, *, create_tanks: bool = True, sheet: str | None = None,
+           date_order: str | None = None) -> dict:
     """Save the rows `preview` showed as ready, as closed runs. Saves nothing when every row is a duplicate."""
-    parsed = parse_sheet(data, session, create_tanks=create_tanks)
+    parsed = parse_sheet(data, session, create_tanks=create_tanks, filename=filename, sheet=sheet, date_order=date_order)
     rows = parsed.new_rows
     record = None
     if rows:
@@ -474,8 +580,9 @@ def commit(session: Session, data: bytes, filename: str | None, *, create_tanks:
         made: dict[str, str] = {}
         if parsed.new_tanks:
             room_id = _room_for_new_tanks(session, created_rooms)
+            line_id = _line_for_new_tanks(session)
             for key, tank_id in parsed.new_tanks.items():
-                session.add(models.Tank(id=tank_id, room_id=room_id, status="empty"))
+                session.add(models.Tank(id=tank_id, room_id=room_id, line_id=line_id, status="empty"))
                 made[key] = tank_id
             session.flush()
         for row in rows:

@@ -1,4 +1,4 @@
-"""The water log: import a hatchery's CSV log (preview first, then import), add a reading by hand, and undo an import."""
+"""The water log: import a hatchery's log as CSV or .xlsx (preview first, then import), add a reading, undo an import."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -27,19 +27,23 @@ def _read(file: UploadFile) -> bytes:
 # Sync handlers: FastAPI runs them in a worker thread, so reading a long log doesn't hold up other requests
 @router.post("/preview")
 def preview_log(file: UploadFile = File(...), tank_id: str | None = Form(default=None), line_id: str | None = Form(default=None),
+                sheet: str | None = Form(default=None), date_order: str | None = Form(default=None),
                 session: Session = Depends(get_session)) -> dict:
     try:
-        return service.preview(session, _read(file), tank_id=tank_id or None, line_id=line_id or None)
+        return service.preview(session, _read(file), tank_id=tank_id or None, line_id=line_id or None,
+                               filename=file.filename, sheet=sheet or None, date_order=date_order or None)
     except service.WaterLogError as error:
         raise HTTPException(422, str(error)) from None
 
 
 @router.post("/import")
 def import_log(file: UploadFile = File(...), tank_id: str | None = Form(default=None), line_id: str | None = Form(default=None),
+               sheet: str | None = Form(default=None), date_order: str | None = Form(default=None),
                session: Session = Depends(get_session)) -> dict:
     """Reads the file again rather than trusting a preview held somewhere: what's saved is what this file says."""
     try:
-        return service.commit(session, _read(file), file.filename, tank_id=tank_id or None, line_id=line_id or None)
+        return service.commit(session, _read(file), file.filename, tank_id=tank_id or None, line_id=line_id or None,
+                              sheet=sheet or None, date_order=date_order or None)
     except service.WaterLogError as error:
         raise HTTPException(422, str(error)) from None
 
