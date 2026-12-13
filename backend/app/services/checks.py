@@ -14,7 +14,7 @@ from app.analysis.summary import estimate_live, summarize
 from app.rules.assess import LEVEL_LABEL, assess
 from app.services import consent, uploads
 from app.services import decisions as decision_service
-from app.services.world import TankState, batch_data, check_data, load_world, settings_for
+from app.services.world import TankState, batch_data, load_world, log_start, series_for, settings_for, tank_log
 
 
 class CheckError(ValueError):
@@ -99,7 +99,9 @@ def reassess_batch(session: Session, batch: models.Batch, tank_kind: str, cfg: d
     checks = list(session.exec(
         select(models.Check).where(models.Check.batch_id == batch.id).order_by(models.Check.sampled_at, models.Check.id)
     ))
-    series = [check_data(c) for c in checks]
+    tank = session.get(models.Tank, batch.tank_id)
+    log = tank_log(session, tank, log_start(batch.spawn_date, cfg)) if tank else []
+    series = series_for(checks, log, cfg)
     for index, check in enumerate(checks):
         if from_time is not None and check.sampled_at < from_time:
             continue

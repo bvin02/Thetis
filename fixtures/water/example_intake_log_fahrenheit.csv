@@ -1,0 +1,6 @@
+# EXAMPLE DATA: made up for tests. One intake's log sheet, kept in Fahrenheit, with no tank or line column.
+Timestamp,Water Temp (°F),Salinity (ppt),pH (NBS),Ω ar,DO (% sat),Tech
+11/22/2026 6:00 AM,77.0,29.0,7.62,1.4,94,JR
+11/22/2026 12:00 PM,78.8,29.1,7.70,1.6,91,JR
+11/22/2026 6:00 PM,77.9,29.0,7.74,1.8,95,
+11/22/2026 11:30 PM,,,,,,JR

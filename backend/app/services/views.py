@@ -4,12 +4,13 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import datetime, time, timedelta
 
-from sqlmodel import Session, select
+from sqlmodel import Session, func, or_, select
 
 from app import models
 from app.rules.actions import line_number
 from app.rules.assess import LEVEL_LABEL, LEVEL_RANK
 from app.rules.history import BatchHistory, history_days, tank_history
+from app.rules.readings import WATER_KEYS, newest_values
 from app.rules.series import day_of
 from app.rules.text import (
     FORECAST,
@@ -35,7 +36,7 @@ from app.rules.text import (
 )
 from app.services.advisor import floor_summary, playbook_for, suggestions_for_tank
 from app.services.decisions import actions_for_tank, all_decisions, decision_view, pending_count, touches_tank
-from app.services.world import TankState, World, load_world
+from app.services.world import TankState, World, check_reading, load_world, log_reading
 
 # ---------------------------------------------------------------- tanks
 
@@ -119,30 +120,28 @@ def _chip(state: TankState, world: World) -> dict:
 # ---------------------------------------------------------------- lines
 
 
+def _line_log(line_id: str, tank_ids: list[str], window: timedelta, session: Session) -> list[models.WaterReading]:
+    """Water-log readings on the line or its tanks, within the window of the newest one: none older can count."""
+    log = models.WaterReading
+    where = [or_(log.line_id == line_id, log.tank_id.in_(tank_ids)), or_(*(getattr(log, k).is_not(None) for k in WATER_KEYS))]
+    newest = session.exec(select(func.max(log.measured_at)).where(*where)).one()
+    if newest is None:
+        return []
+    return list(session.exec(select(log).where(*where, log.measured_at >= newest - window)))
+
+
 def line_water(line_id: str | None, world: World, session: Session) -> dict | None:
-    """The newest reading of each water value on a line. Used by the line cards and "Use these"."""
+    """The newest reading of each water value on a line, from checks and the water log. Used by the line cards and
+    "Use these". Gaps are filled only from readings close to the newest one, never from old water chemistry."""
     if line_id is None or line_id not in world.lines:
         return None
     tank_ids = [s.id for s in world.tanks.values() if s.line_id == line_id]
-    if not tank_ids:
-        return None
-    rows = session.exec(
+    window = timedelta(hours=world.cfg["line_reading_window_h"])
+    checks = session.exec(
         select(models.Check).where(models.Check.tank_id.in_(tank_ids)).order_by(models.Check.sampled_at.desc())
     )
-    values: dict[str, float | None] = dict.fromkeys(("temp_c", "salinity_ppt", "ph", "omega_arag", "do_mgl"))
-    newest = None
-    window = timedelta(hours=world.cfg["line_reading_window_h"])
-    for check in rows:
-        # Fill gaps from checks close to the newest reading, never from old water chemistry
-        if newest is not None and newest - check.sampled_at > window:
-            break
-        for key in values:
-            reading = getattr(check, key)
-            if values[key] is None and reading is not None:
-                values[key] = reading
-                newest = newest or check.sampled_at
-        if all(v is not None for v in values.values()):
-            break
+    readings = [check_reading(c) for c in checks] + [log_reading(r) for r in _line_log(line_id, tank_ids, window, session)]
+    values, newest = newest_values(readings, WATER_KEYS, window)
     if newest is None:
         return None
     return values | {

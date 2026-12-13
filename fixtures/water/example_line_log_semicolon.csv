@@ -1,0 +1,5 @@
+# EXAMPLE DATA: made up for tests. A European spreadsheet export: semicolons and decimal commas.
+Date and time;Intake;Temperature °C;Salinity;pH;Aragonite;Alk (µmol/kg)
+2026-11-23 07:00;1;25,2;30,1;7,99;3,0;2210
+2026-11-23 07:05;2;25,1;29,2;7,63;1,5;1890
+2026-11-23 13:00;Line 1;25,8;30,0;8,01;3,1;45

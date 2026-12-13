@@ -22,6 +22,7 @@ const PAGES: { label: string; to: string; words?: string }[] = [
   { label: 'Checks', to: '/checks', words: 'history samples' },
   { label: 'Decisions', to: '/decisions', words: 'actions recommended approve' },
   { label: 'Photo library', to: '/photos', words: 'images pictures' },
+  { label: 'Water log', to: '/water', words: 'water readings import csv temperature salinity ph omega oxygen intake' },
   { label: 'Setup', to: '/setup', words: 'rooms lines tanks hatchery settings data sharing consent' },
 ]
 

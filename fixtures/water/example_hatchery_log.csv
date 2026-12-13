@@ -1,0 +1,11 @@
+# EXAMPLE DATA: made up for tests and for trying the import. Not from a real hatchery.
+Date,Time,Tank,Temp (C),Sal,pH,Omega,DO (mg/L),NH3 (mg/L),By,Notes
+11/20/26,7:45 AM,T-01,25.1,29.5,7.98,2.9,7.4,0.02,DO,
+11/20/26,7:50 AM,t3,25.3,29.4,7.96,2.8,7.2,0.03,DO,
+11/20/26,8:05 AM,T04,25.0,29.0,7.66,1.6,7.1,n/a,MK,line 2 looks low
+,,,,,,,,,,
+2026-11-20,2:15 PM,T-01,25.6,29.6,7.9.1,2.9,7.3,0.02,MK,typo in pH
+2026-11-20,2:20 PM,T-99,25.4,29.5,7.95,2.8,7.0,0.02,MK,
+11/21/2026,06:30,Line 2,24.8,28.9,7.61,1.4,,,DO,intake before buffering
+11/21/2026,06:40,T-05,24.9,0,7.64,1.5,6.9,0.04,DO,salinity probe unplugged
+11/21/2026,,T-06,25.0,29.0,7.70,1.7,7.0,0.03,DO,no time written

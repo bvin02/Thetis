@@ -17,7 +17,7 @@ from app.rules.text import FORECAST, condition_rows, fmt_count, fmt_when, title_
 from app.services import checks as check_service
 from app.services import uploads
 from app.services.views import check_row, photo_view, photos_of_check
-from app.services.world import batch_data, check_data, load_world, settings_for
+from app.services.world import batch_data, load_world, log_start, series_for, settings_for, tank_log
 
 router = APIRouter(prefix="/api", tags=["checks"])
 
@@ -118,12 +118,17 @@ def summarize_detections(body: SummarizeRequest, session: Session = Depends(get_
     )
 
 
+def water_field(key: str):
+    low, high = config.WATER_LIMITS[key]
+    return Field(default=None, ge=low, le=high)
+
+
 class Water(BaseModel):
-    temp_c: float | None = Field(default=None, ge=-5, le=60)
-    salinity_ppt: float | None = Field(default=None, ge=0, le=60)
-    ph: float | None = Field(default=None, ge=0, le=14)
-    omega_arag: float | None = Field(default=None, ge=0, le=20)
-    do_mgl: float | None = Field(default=None, ge=0, le=40)
+    temp_c: float | None = water_field("temp_c")
+    salinity_ppt: float | None = water_field("salinity_ppt")
+    ph: float | None = water_field("ph")
+    omega_arag: float | None = water_field("omega_arag")
+    do_mgl: float | None = water_field("do_mgl")
 
 
 class CheckPhoto(BaseModel):
@@ -198,7 +203,9 @@ def build_check_detail(check: models.Check, session: Session) -> dict:
     series_rows = list(session.exec(
         select(models.Check).where(models.Check.batch_id == batch.id).order_by(models.Check.sampled_at, models.Check.id)
     ))
-    series = [check_data(c) for c in series_rows]
+    tank = session.get(models.Tank, check.tank_id)
+    log = tank_log(session, tank, log_start(batch.spawn_date, settings)) if tank else []
+    series = series_for(series_rows, log, settings)
     index = next(i for i, c in enumerate(series_rows) if c.id == check.id)
     kind = state.kind if state else "larval"
     replay = assess(series, batch_data(batch), kind, settings, upto=index)

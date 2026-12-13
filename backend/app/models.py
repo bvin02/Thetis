@@ -113,6 +113,39 @@ class Check(SQLModel, table=True):
     is_example: bool = False
 
 
+class WaterImport(SQLModel, table=True):
+    """One water-log file imported. Undoing it deletes the readings it saved."""
+    __tablename__ = "water_import"
+    id: int | None = Field(default=None, primary_key=True)
+    filename: str = ""
+    imported_at: NaiveDatetime
+    imported_by: str | None = None
+    rows_read: int = 0
+    rows_saved: int = 0
+    rows_skipped: int = 0
+
+
+class WaterReading(SQLModel, table=True):
+    """One reading from the water log, taken at a tank or on a seawater line (exactly one of the two)."""
+    __tablename__ = "water_reading"
+    id: int | None = Field(default=None, primary_key=True)
+    tank_id: str | None = Field(default=None, foreign_key="tank.id", index=True)
+    line_id: str | None = Field(default=None, foreign_key="line.id", index=True)
+    measured_at: NaiveDatetime = Field(index=True)
+    temp_c: float | None = None
+    salinity_ppt: float | None = None
+    ph: float | None = None
+    omega_arag: float | None = None
+    do_mgl: float | None = None
+    alkalinity_umol_kg: float | None = None
+    # Any other named number, such as {"ammonia_mgl": 0.1}, so a finfish or shrimp log needs no new columns
+    extra: dict | None = _json_field()
+    source: str = "csv"  # csv | manual
+    import_id: int | None = Field(default=None, foreign_key="water_import.id", index=True)
+    created_by: str | None = None
+    is_example: bool = False
+
+
 class Photo(SQLModel, table=True):
     __tablename__ = "photo"
     id: int | None = Field(default=None, primary_key=True)

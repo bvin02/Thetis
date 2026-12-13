@@ -49,9 +49,10 @@ export function deleteJSON(url: string): Promise<void> {
   return send<void>(url, { method: 'DELETE' })
 }
 
-export function postFile<T>(url: string, file: File): Promise<T> {
+export function postFile<T>(url: string, file: File, fields: Record<string, string> = {}): Promise<T> {
   const form = new FormData()
   form.append('file', file)
+  for (const [name, value] of Object.entries(fields)) form.append(name, value)
   return send<T>(url, { method: 'POST', body: form })
 }
 

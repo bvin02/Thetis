@@ -70,6 +70,45 @@ or on New check: draw a scale on a photo with no grid, then click **Save as pres
 check offers the presets in a menu, and uses the only one automatically if there's just one. iPhone photos (HEIC)
 work as they are.
 
+## Importing a water log
+Hatcheries already log water readings, often on paper or in a spreadsheet. **Water log** in the sidebar imports them from a
+CSV, or takes one reading at a time. Choosing a file shows a preview: how each column was read, the first rows, and every
+problem by row number. Nothing is saved until you press **Import**. Each import can be undone from **Past imports**.
+
+Readings count as soon as they're saved. A line's reading applies to every tank on that line, a tank's only to that tank.
+The Floor's line cards and **Use these** show the newest value of each, and each tank's risk uses a log value when it's
+newer than the tank's last check, or fills a gap in that check from a reading taken up to 24 hours before it. A saved
+check keeps the risk it was saved with.
+
+What the CSV can look like:
+```csv
+# Lines starting with # are skipped, so a note or a title can go first
+Date,Time,Tank,Temp (C),Sal,pH,Omega,DO (mg/L),NH3 (mg/L),By
+11/20/26,7:45 AM,T-01,25.1,29.5,7.98,2.9,7.4,0.02,DO
+11/21/2026,06:30,Line 2,24.8,28.9,7.61,1.4,,,DO
+```
+
+- **Columns** are matched by name, in any order and any case:
+  - When: `Date` and `Time`, or one column such as `Timestamp` or `Date/Time`.
+  - Where: `Tank`, `Line` or `Intake`. Tanks and lines are matched by id or name, so `T-03`, `t3` and `T03` are the same
+    tank, and an intake column can say `2` for line L2. A file kept for one intake can have no place column: pick the
+    line or tank on the page.
+  - Readings: `Temp`/`Temperature`/`°C`, `Sal`/`Salinity`/`ppt`/`PSU`, `pH`, `Omega`/`Ω`/`Ω ar`/`Aragonite`,
+    `DO`/`Dissolved oxygen`/`O2` (mg/L), `Alk`/`Alkalinity`/`TA` (µmol/kg).
+  - Any other column of numbers (ammonia, nitrite, nitrate) is kept under its own name, such as `nh3_mgl`, so finfish
+    and shrimp logs fit too. Columns of text, such as initials or notes, are ignored and listed as ignored.
+- **Dates**: `2026-11-20`, `11/20/2026` or `11/20/26` (month first), or `20-Nov-2026`. **Times**: `14:15`, `2:15 PM`,
+  `2:15pm` or `1415`. A row with no time is saved at 00:00. Dates in the future are skipped.
+- **Units** are read from the header only, never guessed from the numbers. `Temp (°F)` or `temp_f` is converted to °C.
+  `DO (% sat)` and `Alk (mg/L CaCO3)` aren't mg/L or µmol/kg, so they're kept under their own names, not converted.
+- **Commas or semicolons** both work, and so do decimal commas (`7,9`) in a semicolon file.
+- **Checks on each value**: a value outside what seawater can be (the same limits as the check form and the
+  `dose_valid_*` settings, such as salinity 5 to 45 ppt or pH 6.5 to 9.5) or that isn't a number is left out, and the
+  rest of its row is kept. A row naming a tank or line that isn't in Setup is skipped, with the reason.
+- **Duplicates**: a row with the same place, time and values as one already saved is not saved again, so importing the
+  same file twice adds nothing.
+- Up to 5 MB and 20,000 rows a file. `fixtures/water/` has three made-up example logs to try.
+
 ## What's in the repo
 | Path | What |
 |---|---|
@@ -83,6 +122,7 @@ work as they are.
 | `seed/example_hatchery.json` | The example hatchery (12 tanks, 50 checks), already checked against the rules |
 | `tools/gen_slides.py` | Makes synthetic microscope photos with known answers |
 | `fixtures/slides/`, `fixtures/demo/` | Synthetic test photos plus their answer files |
+| `fixtures/water/` | Made-up example water logs (CSV) for tests and for trying the import |
 | `fixtures/real/j006/` | 30 real photos for tests only. **No license: never show or post them.** A copy is committed at the owner's request |
 | `fixtures/sources/` | Optional: where more real photos come from, their licenses, and a fetch script. Not needed |
 | `.claude/settings.json` | Stops Claude Code from reading `.env` |

@@ -12,6 +12,7 @@ import PhotoLibraryPage from './pages/PhotoLibrary'
 import SetupPage from './pages/Setup'
 import TankPage from './pages/TankPage'
 import TanksListPage from './pages/TanksList'
+import WaterLogPage from './pages/WaterLog'
 
 function NotFound() {
   return (
@@ -37,6 +38,7 @@ export default function App() {
         <Route path="checks/:id" element={<CheckDetailPage />} />
         <Route path="decisions" element={<DecisionsPage />} />
         <Route path="photos" element={<PhotoLibraryPage />} />
+        <Route path="water" element={<WaterLogPage />} />
         <Route path="setup" element={<SetupPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
