@@ -1,10 +1,10 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Plus, UploadCloud, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { getJSON, postFile, postJSON } from '../api/client'
-import { useFloor, useInvalidateAll, useTank } from '../api/hooks'
-import type { AnalysisResult, Detection, Estimate, SampleSlide, SaveResult, Summary } from '../api/types'
+import { useFloor, useHatcherySettings, useInvalidateAll, useTank } from '../api/hooks'
+import type { AnalysisResult, Detection, Estimate, HatcherySettings, MicroscopePreset, SampleSlide, SaveResult, Summary } from '../api/types'
 import { CheckActions, OpinionList } from '../components/review/ClaudeReview'
 import { PhotoViewer, type PhotoViewerHandle } from '../components/review/PhotoViewer'
 import { CountsPanel, EstimatePanel, GutPanel, PanelSection, SizePanel, WaterPanel } from '../components/review/Panels'
@@ -18,6 +18,9 @@ function localDateTimeValue(date = new Date()) {
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
+
+// HEIC and HEIF are an iPhone's default; the server converts them to JPEG
+const PHOTO_TYPES = 'image/jpeg,image/png,image/heic,image/heif,.heic,.heif'
 
 const toNumberOrNull = (text: string) => (text.trim() === '' || Number.isNaN(Number(text)) ? null : Number(text))
 
@@ -109,11 +112,11 @@ function DropZone({ onFiles, onSample, error }: { onFiles: (files: File[]) => vo
             Drop microscope photos here, or{' '}
             <button type="button" className="lnk font-medium" onClick={() => input.current?.click()}>choose files</button>
           </span>
-          <span className="text-xs text-ink-4">JPG or PNG · one photo per field of view</span>
+          <span className="text-xs text-ink-4">JPG, PNG or HEIC · one photo per field of view</span>
         </div>
         <SampleMenu onPick={onSample} />
         <input
-          ref={input} type="file" accept="image/jpeg,image/png" multiple hidden
+          ref={input} type="file" accept={PHOTO_TYPES} multiple hidden
           onChange={(event) => {
             onFiles(Array.from(event.target.files ?? []))
             event.target.value = ''
@@ -129,9 +132,66 @@ function DropZone({ onFiles, onSample, error }: { onFiles: (files: File[]) => vo
   )
 }
 
+const samePreset = (preset: MicroscopePreset, umPerPx: number | null) => umPerPx !== null && Math.abs(preset.um_per_px - umPerPx) < 1e-4
+
+/** For a photo with no grid in view: pick one of the hatchery's microscope presets, or save a hand-drawn scale as one. */
+function PresetControls({ photo, presets, onPick }: { photo: AnalysisResult; presets: MicroscopePreset[]; onPick: (name: string) => void }) {
+  const queryClient = useQueryClient()
+  const [naming, setNaming] = useState(false)
+  const [name, setName] = useState('')
+  const save = useMutation({
+    mutationFn: () => postJSON<HatcherySettings>(`/api/settings/presets/${encodeURIComponent(name.trim())}`, { um_per_px: photo.um_per_px }, 'PUT'),
+    onSuccess: (settings) => {
+      queryClient.setQueryData(['settings'], settings)
+      setNaming(false)
+      setName('')
+    },
+  })
+  if (photo.calibration === 'grid') return null
+  const picked = photo.calibration === 'preset' ? presets.find((p) => samePreset(p, photo.um_per_px))?.name ?? '' : ''
+  const canSave = photo.calibration === 'manual' && !presets.some((p) => samePreset(p, photo.um_per_px))
+  return (
+    <>
+      {presets.length > 0 && (
+        <>
+          <span>·</span>
+          <label className="flex min-w-0 items-center">
+            <span className="sr-only">Microscope preset</span>
+            <select className="field !h-7 !w-auto min-w-0 !bg-white !text-xs max-[660px]:!h-11" value={picked} onChange={(event) => onPick(event.target.value)}>
+              <option value="" disabled>Use a microscope preset</option>
+              {presets.map((preset) => <option key={preset.name} value={preset.name}>{preset.name} · {preset.um_per_px} µm/px</option>)}
+            </select>
+          </label>
+        </>
+      )}
+      {canSave && !naming && (
+        <>
+          <span>·</span>
+          <button type="button" className="lnk" onClick={() => setNaming(true)}>Save as preset</button>
+        </>
+      )}
+      {naming && (
+        <form className="flex flex-wrap items-center gap-1.5" onSubmit={(event) => { event.preventDefault(); if (name.trim()) save.mutate() }}>
+          <input
+            className="field !h-7 !w-44 !text-xs max-[660px]:!h-11" aria-label="Preset name" placeholder="e.g. 10× objective" maxLength={40}
+            value={name} onChange={(event) => setName(event.target.value)}
+          />
+          <button type="submit" className="ghost !h-7 !rounded-small !px-2 !text-xs" disabled={!name.trim() || save.isPending}>
+            {save.isPending && <Spinner />}
+            Save
+          </button>
+          <button type="button" className="lnk" onClick={() => setNaming(false)}>Cancel</button>
+          {save.isError && <span role="alert" className="text-critical-text">{save.error.message}</span>}
+        </form>
+      )}
+    </>
+  )
+}
+
 export default function NewCheckPage() {
   const floorQuery = useFloor()
   const floor = floorQuery.data
+  const presets = useHatcherySettings().data?.microscope_presets ?? []
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const toast = useToast()
@@ -210,9 +270,9 @@ export default function NewCheckPage() {
   }, [allDetections, estimateDetections, photos.length, scale, totalVolume, tank?.id, bucketValue, concentrationValue])
 
   const analyseFiles = async (files: File[]) => {
-    const usable = files.filter((f) => /^image\/(jpeg|png)$/.test(f.type) || /\.(jpe?g|png)$/i.test(f.name))
+    const usable = files.filter((f) => /^image\/(jpeg|png|heic|heif)$/.test(f.type) || /\.(jpe?g|png|heic|heif)$/i.test(f.name))
     if (files.length > 0 && usable.length === 0) {
-      setAnalyseError("That file isn't a photo Thetis can read. Use a JPG or PNG.")
+      setAnalyseError("That file isn't a photo Thetis can read. Use a JPG, PNG or HEIC.")
       return
     }
     if (usable.length === 0) return
@@ -266,10 +326,17 @@ export default function NewCheckPage() {
     setPhotos((current) => current.map((p, i) => (i === active ? { ...p, detections: next } : p)))
   }, [active])
 
-  const applyScale = useCallback(async (umPerPx: number) => {
+  const rescale = useCallback(async (scale: { um_per_px: number } | { preset: string }) => {
     const photo = photos[active]
     if (!photo) return
-    const result = await postJSON<AnalysisResult>(`/api/analyze/${photo.token}/scale`, { um_per_px: umPerPx })
+    let result: AnalysisResult
+    try {
+      result = await postJSON<AnalysisResult>(`/api/analyze/${photo.token}/scale`, scale)
+    } catch (error) {
+      setAnalyseError(error instanceof Error ? error.message : "That scale couldn't be applied.")
+      return
+    }
+    const umPerPx = result.um_per_px
     // Keep everything a person or Claude added: the same objects come back under the same ids
     const old = new Map(photo.detections.map((d) => [d.id, d]))
     const merged = result.detections.map((d) => {
@@ -278,9 +345,10 @@ export default function NewCheckPage() {
       const touched = before.source !== 'auto' || before.claude !== null || before.clump_n !== d.clump_n || (!before.unsure && d.unsure)
       return touched ? { ...d, cls: before.cls, source: before.source, unsure: before.unsure, clump_n: before.clump_n, claude: before.claude } : d
     })
-    const manual = photo.detections.filter((d) => d.source === 'manual').map((d) => ({ ...d, length_um: d.length_px * umPerPx }))
+    const manual = photo.detections.filter((d) => d.source === 'manual').map((d) => ({ ...d, length_um: umPerPx ? d.length_px * umPerPx : null }))
     setPhotos((current) => current.map((p, i) => (i === active ? { ...result, detections: [...merged, ...manual] } : p)))
   }, [photos, active])
+  const applyScale = useCallback((umPerPx: number) => rescale({ um_per_px: umPerPx }), [rescale])
 
   const save = useMutation({
     mutationFn: () => postJSON<SaveResult>('/api/checks', {
@@ -330,7 +398,7 @@ export default function NewCheckPage() {
         {analysing ? <Spinner /> : <Plus size={12} strokeWidth={2} aria-hidden="true" />}
         Add photo
       </button>
-      <input ref={addInput} type="file" accept="image/jpeg,image/png" multiple hidden onChange={(event) => { analyseFiles(Array.from(event.target.files ?? [])); event.target.value = '' }} />
+      <input ref={addInput} type="file" accept={PHOTO_TYPES} multiple hidden onChange={(event) => { analyseFiles(Array.from(event.target.files ?? [])); event.target.value = '' }} />
     </div>
   )
 
@@ -369,6 +437,7 @@ export default function NewCheckPage() {
                     <button type="button" className="lnk" onClick={() => viewer.current?.startScale()}>Add a scale</button>
                   </>
                 )}
+                <PresetControls key={current.token} photo={current} presets={presets} onPick={(preset) => rescale({ preset })} />
                 {analyseError && <span role="alert" className="text-critical-text">{analyseError}</span>}
               </div>
             </div>

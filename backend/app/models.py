@@ -128,6 +128,7 @@ class Photo(SQLModel, table=True):
     synthetic: bool = False
     source_name: str | None = None
     upload_token: str | None = Field(default=None, index=True)  # saving the same upload twice must not duplicate
+    consent_id: int | None = Field(default=None, foreign_key="data_consent.id")  # set when data sharing was on at save
 
 
 class Detection(SQLModel, table=True):
@@ -155,6 +156,17 @@ class Detection(SQLModel, table=True):
     touches_edge: bool = False
     source: str = "auto"  # auto | corrected | manual
     claude: dict | None = _json_field()
+
+
+class DataConsent(SQLModel, table=True):
+    """The hatchery's agreement to let Thetis train on its corrected photos. One row each time it is turned on."""
+    __tablename__ = "data_consent"
+    id: int | None = Field(default=None, primary_key=True)
+    agreed_by: str
+    agreed_at: NaiveDatetime
+    text_version: str
+    withdrawn_by: str | None = None
+    withdrawn_at: NaiveDatetime | None = None
 
 
 class Decision(SQLModel, table=True):

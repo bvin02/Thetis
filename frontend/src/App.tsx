@@ -9,6 +9,7 @@ import DecisionsPage from './pages/Decisions'
 import FloorPage from './pages/Floor'
 import NewCheckPage from './pages/NewCheck'
 import PhotoLibraryPage from './pages/PhotoLibrary'
+import SetupPage from './pages/Setup'
 import TankPage from './pages/TankPage'
 import TanksListPage from './pages/TanksList'
 
@@ -36,6 +37,7 @@ export default function App() {
         <Route path="checks/:id" element={<CheckDetailPage />} />
         <Route path="decisions" element={<DecisionsPage />} />
         <Route path="photos" element={<PhotoLibraryPage />} />
+        <Route path="setup" element={<SetupPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

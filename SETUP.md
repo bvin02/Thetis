@@ -44,8 +44,31 @@ npm run dev     # then open http://localhost:5173
 | `npm run seed` | Demo state: T-03 at Watch, ready for the live upload. Stop `npm run dev` first |
 | `npm run seed:full` | The designed state: T-03 already Critical |
 | `npm test` | Backend tests |
+| `cd backend && uv run python -m app.export_labels --out <dir>` | Exports photos and labels for model training, only those saved while the hatchery's sharing was on (Setup page) |
+
+For a real hatchery, skip the seed: start `npm run dev`, open **Setup** in the sidebar, and add the
+hatchery's details, rooms, seawater lines and tanks. Then start a batch in a tank. A database made by an
+older version gets its new columns on the next start.
 
 `DEMO.md` is the click-by-click demo script.
+
+## Running it for a pilot hatchery
+Skip `npm run seed`, so no example data shows. Until the hatchery's tanks are added, the Floor, Tanks and Advisor say
+no tanks are set up yet.
+
+These hatchery settings can be read at `GET /api/settings` and changed with `PATCH /api/settings` (with
+`npm run dev` running, http://localhost:8000/api/docs has a form for each):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `show_doses` | `false` | Buffer doses haven't been tried on real water. Until the hatchery has reviewed them, the buffer step names the product and says dose guidance is off. The example hatchery turns this on |
+| `grid_square_um` | `1000` | Side of one counting-grid square in µm (1 mm on a Sedgewick-Rafter) |
+| `chamber_depth_mm` | `1` | Depth of the counting chamber, for the volume in each photo |
+
+Microscope presets (µm per pixel for each objective and camera) are saved with `PUT /api/settings/presets/{name}`,
+or on New check: draw a scale on a photo with no grid, then click **Save as preset**. When no grid is in view, New
+check offers the presets in a menu, and uses the only one automatically if there's just one. iPhone photos (HEIC)
+work as they are.
 
 ## What's in the repo
 | Path | What |
@@ -53,6 +76,7 @@ npm run dev     # then open http://localhost:5173
 | `backend/`, `frontend/` | The app |
 | `PROGRESS.md` | What was built, test results and decisions |
 | `DEMO.md` | Click-by-click demo script |
+| `DEPLOY.md` | Putting it online for a pilot hatchery: hosting options, access code, backups |
 | `SPEC.md` | The build spec |
 | `CLAUDE.md` | Rules Claude Code follows in every session |
 | `design/` | Final UI: screenshots, static HTML with exact CSS, design source, tokens |

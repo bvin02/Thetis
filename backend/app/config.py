@@ -1,6 +1,7 @@
 """Configuration: paths, env vars and every threshold or parameter the app uses.
 
-Nothing in here reads or holds ANTHROPIC_API_KEY: only services/claude.py does.
+Nothing in here reads or holds ANTHROPIC_API_KEY or THETIS_ACCESS_CODE: only services/claude.py and
+services/access.py do.
 """
 from __future__ import annotations
 
@@ -43,6 +44,30 @@ def seed_cache_dir() -> Path:
     return Path(configured) if configured else REPO_ROOT / "data" / "cache" / "seed-photos"
 
 
+def frontend_dist() -> Path:
+    """The built frontend, which the API serves when it exists. In dev Vite serves the frontend instead."""
+    return REPO_ROOT / "frontend" / "dist"
+
+
+def server_host() -> str:
+    """Where `python -m app.serve` listens. THETIS_HOST=0.0.0.0 in a container; localhost otherwise."""
+    return os.environ.get("THETIS_HOST", "").strip() or "127.0.0.1"
+
+
+def server_port() -> int:
+    """THETIS_PORT, else PORT (which Render and Railway set), else 8000."""
+    return env_int("THETIS_PORT", env_int("PORT", 8000))
+
+
+# Pilot access gate (services/access.py). The access code itself is not here on purpose.
+SESSION_COOKIE = "thetis_session"
+SESSION_MAX_AGE_S = 30 * 24 * 3600
+SIGN_IN_WINDOW_S = 15 * 60
+SIGN_IN_MAX_FAILURES = 5  # wrong codes from one address within the window
+SIGN_IN_MAX_FAILURES_ALL = 50  # from every address together, since a forwarded address can be made up
+SIGN_IN_CODE_MAX_CHARS = 200
+
+PRESET_NAME_MAX_CHARS = 40
 UPLOAD_MAX_AGE_H = 24
 UPLOAD_MAX_BYTES = 40 * 1024 * 1024
 FUTURE_SAMPLE_TOLERANCE_S = 300  # a clock a few minutes off shouldn't block a save
@@ -149,7 +174,8 @@ STAGE_BANDS_UM = (
 DEFAULTS: dict = {
     "bucket_l": 20.0,
     "concentration": 50.0,
-    "chamber_depth_mm": 1.0,
+    "chamber_depth_mm": DEFAULT_ENGINE.chamber_depth_mm,
+    "grid_square_um": DEFAULT_ENGINE.grid_square_um,  # side of one counting-grid square: 1,000 µm on a Sedgewick-Rafter
     "expected_growth_um_day": 9.0,
     "target_temp_c": 25.0,
     "check_interval_h": 48,
@@ -181,6 +207,8 @@ DEFAULTS: dict = {
     "overstock_warning_ratio": 1.1,
     # What this plant uses. Doses and steps name these. A hatchery's `settings` JSON overrides them.
     "plant": {"buffer": "sodium_carbonate", "disinfectant": "sodium_hypochlorite"},
+    # Buffer doses haven't been tried on real water: no amounts until a hatchery has reviewed them and turns this on
+    "show_doses": False,
     # Advisor: buffering
     "buffer_target_omega": 3.0,
     "assumed_alkalinity_umol_kg_at_35": 2300.0,  # used only when one of pH and Ω is missing

@@ -1,5 +1,6 @@
 import { CircleAlert } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { ApiError } from '../api/client'
 import type { Level } from '../api/types'
 import { LEVEL, SWATCH } from '../lib/levels'
@@ -75,6 +76,15 @@ export function Segmented<T extends string>({ value, options, onChange, label, s
   )
 }
 
+export function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-xs text-ink-4">{label}</label>
+      {children}
+    </div>
+  )
+}
+
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const message = error instanceof ApiError || error instanceof Error ? error.message : 'Something went wrong.'
   return (
@@ -104,6 +114,16 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
       <span className="text-sm font-semibold">{title}</span>
       {children && <span className="max-w-[46ch] text-[13px] leading-normal text-ink-3">{children}</span>}
     </div>
+  )
+}
+
+/** A hatchery with nothing set up yet, as a pilot starts: no example data unless someone loads it. */
+export function NoTanksState() {
+  return (
+    <EmptyState title="No tanks set up yet">
+      Add your rooms, seawater lines and tanks in <Link to="/setup" className="text-brand underline-offset-2">Setup</Link>.
+      To explore with example data instead, stop the servers and run <span className="mono">npm run seed</span>.
+    </EmptyState>
   )
 }
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+from sqlalchemy import inspect
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, SQLModel, create_engine
 
@@ -23,10 +24,23 @@ def get_engine() -> Engine:
     return _engine
 
 
+# Columns added to tables that older databases already have. create_all makes missing tables but never alters an
+# existing one, so init_db adds these with ALTER TABLE. Each must be nullable, so old rows read as NULL.
+ADDED_COLUMNS: list[tuple[str, str, str]] = [
+    ("photo", "consent_id", "INTEGER REFERENCES data_consent (id)"),
+]
+
+
 def init_db() -> None:
     from app import models  # noqa: F401  (registers the tables)
 
-    SQLModel.metadata.create_all(get_engine())
+    engine = get_engine()
+    SQLModel.metadata.create_all(engine)
+    inspector = inspect(engine)
+    with engine.begin() as connection:
+        for table, column, ddl in ADDED_COLUMNS:
+            if column not in {c["name"] for c in inspector.get_columns(table)}:
+                connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
 
 def drop_hatchery_tables() -> None:

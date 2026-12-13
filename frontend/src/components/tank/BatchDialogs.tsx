@@ -5,21 +5,12 @@ import { postJSON } from '../../api/client'
 import { useInvalidateAll } from '../../api/hooks'
 import { useToast } from '../toastContext'
 import { Dialog } from '../Dialog'
-import { Spinner } from '../ui'
+import { Field, Spinner } from '../ui'
 
 function today() {
   const d = new Date()
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-}
-
-function Field({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-xs text-ink-4">{label}</label>
-      {children}
-    </div>
-  )
 }
 
 export function StartBatchDialog({ tankId, onClose }: { tankId: string; onClose: () => void }) {

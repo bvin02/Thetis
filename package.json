@@ -8,6 +8,8 @@
     "dev": "concurrently -k -n api,web -c blue,green \"npm:dev:api\" \"npm:dev:web\"",
     "dev:api": "cd backend && uv run uvicorn app.main:app --reload --port 8000",
     "dev:web": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "start": "cd backend && uv run python -m app.serve",
     "test": "cd backend && uv run pytest -q",
     "seed": "cd backend && uv run python -m app.seed --reset",
     "seed:full": "cd backend && uv run python -m app.seed --reset --full",

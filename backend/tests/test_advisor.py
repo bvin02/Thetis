@@ -20,6 +20,8 @@ from app.rules.series import BatchData, CheckData
 from app.rules.water import WaterReading
 from app.seed import run_seed
 
+DOSES_ON = {**DEFAULTS, "show_doses": True}
+
 
 @pytest.fixture()
 def client():
@@ -112,6 +114,32 @@ def test_the_buffer_step_carries_a_calculated_dose(client):
     assert dose["effect_text"].startswith("Ω 1.4 to 3.0, pH 7.62 to")
     assert "jar" in dose["note"]
     assert {o["key"] for o in dose["options"]} == {"sodium_carbonate", "sodium_hydroxide", "sodium_bicarbonate"}
+
+
+def test_doses_are_off_unless_the_hatchery_turns_them_on():
+    tank = _facts(_steady(), tank_id="T-01")
+    water = {"T-01": WaterReading(25.0, 29.0, 7.6, 1.3)}
+    assert DEFAULTS["show_doses"] is False
+    book = Playbook(plant=DEFAULTS["plant"], tanks={"T-01": tank}, water=water, cfg=DEFAULTS)
+    how, dose = advice_for("buffer_tank", "T-01", None, book)
+    assert dose is None
+    assert "sodium carbonate" in how and "Dose guidance is off until your hatchery has reviewed it." in how
+
+
+def test_with_doses_off_no_page_carries_an_amount(client):
+    with Session(db.get_engine()) as session:
+        hatchery = session.get(models.Hatchery, 1)
+        hatchery.settings = {**hatchery.settings, "show_doses": False}
+        session.add(hatchery)
+        session.commit()
+    step = _buffer_step(client.get("/api/advisor").json())
+    assert step["title"] == "Buffer line 2 water to bring Ω aragonite to 3 or higher"
+    assert step["dose"] is None and "Dose guidance is off" in step["how"]
+    tank = client.get("/api/tanks/T-04").json()
+    assert next(a for a in tank["actions"] if a["action"] == "buffer_line")["dose"] is None
+    groups = client.get("/api/decisions?status=pending").json()["groups"]
+    assert all(item["dose"] is None for group in groups for item in group["items"])
+    assert " g per 1,000 L" not in json.dumps(client.get("/api/advisor").json())
 
 
 def test_changing_the_plants_buffer_changes_the_dose_everywhere(client):
@@ -216,7 +244,7 @@ def test_how_text_for_actions_the_example_data_doesnt_trigger():
     hot = replace(tank, checks=(*tank.checks[:-1], replace(tank.checks[-1], temp_c=28.4)))
     empty = replace(tank, id="S-02", kind="setting", batch_code=None, volume_l=400.0)
     water = {"T-01": WaterReading(25.0, 29.0, 7.6, 1.3)}
-    book = Playbook(plant=DEFAULTS["plant"], tanks={"T-01": hot, "S-02": empty}, water=water, cfg=DEFAULTS)
+    book = Playbook(plant=DEFAULTS["plant"], tanks={"T-01": hot, "S-02": empty}, water=water, cfg=DOSES_ON)
     assert "28.4 °C" in advice_for("temp_check", "T-01", None, book)[0]
     assert "6 mg/L" in advice_for("aerate", "T-01", None, book)[0]
     assert "two slides" in advice_for("recount", "T-01", None, book)[0]
@@ -230,7 +258,7 @@ def test_how_text_for_actions_the_example_data_doesnt_trigger():
 
 def test_a_tank_with_no_free_setting_tank_says_so():
     tank = _facts(_steady(), tank_id="T-01")
-    book = Playbook(plant=DEFAULTS["plant"], tanks={"T-01": tank}, water={}, cfg=DEFAULTS)
+    book = Playbook(plant=DEFAULTS["plant"], tanks={"T-01": tank}, water={}, cfg=DOSES_ON)
     assert "No setting tank is free" in advice_for("move_to_setting", "T-01", None, book)[0]
     assert "No larval tank is free" in advice_for("split_tank", "T-01", None, book)[0]
     how, dose = advice_for("buffer_tank", "T-01", None, book)  # no water reading, so no dose rather than a guess

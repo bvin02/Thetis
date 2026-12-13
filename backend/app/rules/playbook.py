@@ -89,6 +89,8 @@ def _buffer_advice(tank_id: str | None, line_id: str | None, book: Playbook) -> 
         scope = [book.tanks[tank_id]] if tank_id in book.tanks else []
         where = "this tank"
     how = f"Use {BUFFERS[book.buffer].short} on {where}. Buffering buys time: also find out why the water changed."
+    if not book.cfg["show_doses"]:
+        return f"{how} Dose guidance is off until your hatchery has reviewed it.", None
     if reading is None:
         return how, None
     dose = dose_for(reading, book.buffer, book.cfg)

@@ -1,17 +1,23 @@
 import { useId } from 'react'
-import type { LineView, RoomNav, TankSummary } from '../../api/types'
+import type { LineView, RoomNav, TankGeom, TankSummary } from '../../api/types'
 import { LEGEND, LEVEL, isProblem } from '../../lib/levels'
-import { LevelSwatch, Segmented, StatusPill } from '../ui'
+import { KeepIds, LevelSwatch, Segmented, StatusPill } from '../ui'
 
 export type PlanView = 'plan' | 'table'
 
 const INK = '#0F1A20'
 
+type PlacedTank = TankSummary & { geom: TankGeom }
+type PlacedLine = LineView & { card_xy: number[] }
+
+const isPlaced = (tank: TankSummary): tank is PlacedTank => tank.geom !== null
+const hasCard = (line: LineView): line is PlacedLine => line.card_xy !== null
+
 function pct(value: number, total: number) {
   return `${Math.round((value / total) * 1000) / 10}%`
 }
 
-function CircleTank({ tank, selected }: { tank: TankSummary; selected: boolean }) {
+function CircleTank({ tank, selected }: { tank: PlacedTank; selected: boolean }) {
   const { cx, cy, r } = tank.geom
   const lv = LEVEL[tank.level]
   const problem = isProblem(tank.level)
@@ -37,7 +43,7 @@ function CircleTank({ tank, selected }: { tank: TankSummary; selected: boolean }
   )
 }
 
-function RectTank({ tank, selected }: { tank: TankSummary; selected: boolean }) {
+function RectTank({ tank, selected }: { tank: PlacedTank; selected: boolean }) {
   const { x, y, w, h } = tank.geom
   const lv = LEVEL[tank.level]
   const problem = isProblem(tank.level)
@@ -61,8 +67,8 @@ function RectTank({ tank, selected }: { tank: TankSummary; selected: boolean }) 
   )
 }
 
-function LineCard({ line }: { line: LineView }) {
-  const [x, y] = line.card_xy ?? [12, 40]
+function LineCard({ line }: { line: PlacedLine }) {
+  const [x, y] = line.card_xy
   return (
     <g>
       <rect x={x} y={y} width="80" height="44" rx="6" fill={line.alert ? '#FFF6ED' : '#FFFFFF'} stroke={line.alert ? '#E0702A' : '#CCD5DB'} />
@@ -80,7 +86,7 @@ function planDescription(tanks: TankSummary[], lines: LineView[]) {
   return `Floor plan of the hatchery. Each tank is outlined by status. ${parts.join(' ')}`
 }
 
-function PlanSvg({ tanks, lines, selected, dimmedRoom }: { tanks: TankSummary[]; lines: LineView[]; selected: TankSummary | null; dimmedRoom: string | null }) {
+function PlanSvg({ tanks, lines, selected, dimmedRoom }: { tanks: PlacedTank[]; lines: LineView[]; selected: TankSummary | null; dimmedRoom: string | null }) {
   const patternId = useId()
   const line1 = lines.find((l) => l.id === 'L1')
   const line2 = lines.find((l) => l.id === 'L2')
@@ -103,7 +109,7 @@ function PlanSvg({ tanks, lines, selected, dimmedRoom }: { tanks: TankSummary[];
       <rect x="0" y="0" width="800" height="470" fill={`url(#${patternId})`} />
 
       <text x="12" y="30" fontSize="10" fontWeight="600" letterSpacing="0.8" fill="#5F6C74">SEAWATER</text>
-      {lines.map((line) => <LineCard key={line.id} line={line} />)}
+      {lines.filter(hasCard).map((line) => <LineCard key={line.id} line={line} />)}
 
       <rect x="120" y="16" width="668" height="442" rx="4" fill="#FFFFFF" stroke="#B9C4CA" strokeWidth="1.5" />
       <g stroke="#B9C4CA" strokeWidth="1.5">
@@ -170,13 +176,13 @@ function TankTooltip({ tank, tipClass }: { tank: TankSummary; tipClass: string }
   )
 }
 
-function tankBox(tank: TankSummary) {
+function tankBox(tank: PlacedTank) {
   const g = tank.geom
   if (tank.shape === 'rect') return { box: [g.x - 7, g.y - 7, g.w + 14, g.h + 14], cx: g.x + g.w / 2, cy: g.y }
   return { box: [g.cx - g.r - 8, g.cy - g.r - 8, 2 * g.r + 16, 2 * g.r + 16], cx: g.cx, cy: g.cy }
 }
 
-function PlanOverlays({ tanks, lines, selectedId, onPick }: { tanks: TankSummary[]; lines: LineView[]; selectedId: string | null; onPick: (id: string) => void }) {
+function PlanOverlays({ tanks, lines, selectedId, onPick }: { tanks: PlacedTank[]; lines: LineView[]; selectedId: string | null; onPick: (id: string) => void }) {
   return (
     <>
       {tanks.map((tank) => {
@@ -199,8 +205,8 @@ function PlanOverlays({ tanks, lines, selectedId, onPick }: { tanks: TankSummary
           </button>
         )
       })}
-      {lines.map((line) => {
-        const [x, y] = line.card_xy ?? [12, 40]
+      {lines.filter(hasCard).map((line) => {
+        const [x, y] = line.card_xy
         return (
           <span
             key={line.id}
@@ -298,6 +304,9 @@ export function FloorPlanCard({ tanks, visibleTanks, lines, room, selectedId, vi
 }) {
   const selected = tanks.find((t) => t.id === selectedId) ?? null
   const anyCorrosive = lines.some((l) => l.alert)
+  const placed = tanks.filter(isPlaced)
+  const shown: PlanView = placed.length > 0 ? view : 'table'
+  const offPlan = visibleTanks.filter((t) => !isPlaced(t))
   return (
     <section className="plancard rounded-card border border-line" aria-label="Floor plan">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-divider px-4 py-3">
@@ -316,15 +325,23 @@ export function FloorPlanCard({ tanks, visibleTanks, lines, room, selectedId, vi
             </span>
           )}
         </div>
-        <Segmented label="View" value={view} onChange={onViewChange} options={[{ value: 'plan', label: 'Plan' }, { value: 'table', label: 'Table' }]} />
+        {placed.length > 0 && (
+          <Segmented label="View" value={view} onChange={onViewChange} options={[{ value: 'plan', label: 'Plan' }, { value: 'table', label: 'Table' }]} />
+        )}
       </div>
-      {view === 'plan' ? (
+      {shown === 'plan' ? (
         <>
           <div className="planwrap p-3">
             <div className="planbox relative mx-auto w-full max-w-[1000px]" style={{ aspectRatio: '800 / 470' }}>
-              <PlanSvg tanks={tanks} lines={lines} selected={selected} dimmedRoom={room?.id ?? null} />
-              <PlanOverlays tanks={tanks} lines={lines} selectedId={selectedId} onPick={onPick} />
+              <PlanSvg tanks={placed} lines={lines} selected={selected} dimmedRoom={room?.id ?? null} />
+              <PlanOverlays tanks={placed} lines={lines} selectedId={selectedId} onPick={onPick} />
             </div>
+            {offPlan.length > 0 && (
+              <p className="m-0 px-1 pt-3 text-xs text-ink-4">
+                Not drawn on the plan: <KeepIds text={offPlan.map((t) => t.id).join(', ')} />.{' '}
+                <button type="button" className="lnk" onClick={() => onViewChange('table')}>Table view</button> lists every tank.
+              </p>
+            )}
           </div>
           <PlanList tanks={visibleTanks} selectedId={selectedId} onPick={onPick} />
         </>

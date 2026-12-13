@@ -144,7 +144,7 @@ repo root, so commands work from any directory. Run CPU work (analysis) in a thr
 
 Users: the **tech** at the microscope, who logs checks and fixes calls, and the **manager**, who
 watches the Floor and decides. Localhost has no login: the user shown in the sidebar comes from the
-seed file ("Dana Ortiz, Hatchery manager") and is recorded as `decided_by`.
+seed file ("Dana Ortiz, Hatchery manager") or from Setup (§4.8) and is recorded as `decided_by`.
 
 Loop: drain the tank → photograph the sample → review and correct → add water readings → save →
 rules run → the Floor updates → the manager decides.
@@ -159,8 +159,8 @@ are designed pixel-for-pixel. The other screens below reuse the same shell and c
 
 ### 4.0 App shell (design: every screen)
 - **Sidebar** (216 px, on the tinted canvas): workspace button ("Northwind Shellfish / Thetis"; it has no menu in the MVP).
-  - Nav: Floor, Tanks, Checks, Decisions (with a black count badge of pending decisions) and
-    Photo library. **Hide Reports** for the MVP.
+  - Nav: Floor, Tanks, Checks, Decisions (with a black count badge of pending decisions),
+    Photo library and Setup (§4.8). **Hide Reports** for the MVP.
   - "Rooms": only rooms that have tanks. Each has a swatch for its worst tank level and its tank
     count, and filters the Floor. **Leave out the Algae room** (it is still drawn on the plan).
   - User card at the bottom.
@@ -215,6 +215,9 @@ The Floor contains:
   - **Recommended actions** (§7.7): numbered rows with the action's CTA, Dismiss, and Undo after
     deciding
   - "Open T-03 →" link to the tank page
+- Tanks added in Setup have no geometry. The plan draws only tanks with geometry and names the
+  others under it ("Not drawn on the plan: T-11"); the Table view lists every tank. With no tank on
+  the plan, the card shows the table alone, without the Plan | Table toggle.
 - Responsive:
   - below 1200 px the inspector moves under the plan
   - below 900 px the sidebar becomes a top bar with a menu button
@@ -232,7 +235,7 @@ Same shell. Breadcrumb "Northwind Shellfish / New check". The panel body has two
   prefilled from `?tank` or the Floor selection.
 - "Sampled at" (datetime-local, default now).
 - Drop zone: white, `1.5px dashed #C7CFD4`, radius 12. It reads "Drop microscope photos here, or
-  choose files" with "JPG or PNG · one photo per field of view", and has a ghost button **Use a
+  choose files" with "JPG, PNG or HEIC · one photo per field of view", and has a ghost button **Use a
   sample slide**. That button opens a menu of `fixtures/slides` and `fixtures/demo` photos,
   each labelled "Synthetic".
 - A dropped or chosen file whose SHA-256 matches a file in those folders is marked
@@ -339,6 +342,18 @@ Hide the Filter button and the "Unsorted" row for the MVP.
 - **Checks**: a table of all checks, newest first (When, Tank, Batch, Larvae counted, Dead,
   Abnormal, Length, Level after check, Photos). Rooms are filter chips, and a row click opens
   `/checks/:id`.
+
+### 4.8 Setup `/setup` (not designed: build in the same style)
+Reached from the sidebar (after Photo library) and the command palette. Cards, top to bottom:
+- **Hatchery**: hatchery name, your name, role and initials (derived from the name when left blank).
+  Saving makes the hatchery row the user's own (`is_example = false`); example tanks still show the badge.
+- **Sharing for model training**: the agreement's wording, its state (off by default), who agreed and
+  when, and **Agree and turn on** / **Turn off**. It needs the hatchery's details first, so the record
+  names who agreed.
+- **Rooms**, **Seawater lines**, **Tanks**: tables with Add, Edit and Delete (dialogs). Ids are set
+  once, when adding, and are upper case: rooms and tanks use letters, digits and dashes (≤ 12); lines are
+  `L` and a number, because texts say "Line 2" from `L2`. Volume must be above 0. Delete opens a
+  dialog that explains why when something refers to the row (§10). Empty tanks get **Start batch**.
 
 ---
 
@@ -476,9 +491,11 @@ All numbers above live in `EngineParams` in `config.py`.
      group's argmax.
 
    An axis is valid when it has ≥ 2 lines, spacing CV < 5% and spacing ≥ 100 px. If both axes are
-   valid they must agree within 5% (average them). Then `um_per_px = 1000 / spacing`, converted to
-   original px. Works when the grid is within about 1° of the image axes.
-2. **Preset**: `settings.microscope_presets` (name → µm/px).
+   valid they must agree within 5% (average them). Then `um_per_px = grid_square_um / spacing`, converted to
+   original px. Works when the grid is within about 1° of the image axes. `grid_square_um` is a hatchery setting
+   (1,000 by default), as is the chamber depth below.
+2. **Preset**: `settings.microscope_presets` (name → µm/px). With exactly one preset, it's used whenever no grid is
+   in view. With more, the tech picks one on New check.
 3. **Manual**: the user draws a line over a known distance.
 4. **None**: sizes stay in px, and stage and growth are not computed for that check.
 
@@ -791,7 +808,10 @@ Check(id, batch_id, tank_id, sampled_at, source "photo"|"manual",
       level, pattern, signals JSON, growth_um_day, loss_per_day, survival,   -- snapshot at save time
       engine_version, rules_version, created_by, is_example)
 Photo(id, check_id, path, width, height, um_per_px, calibration, grid_spacing_px, volume_ml,
-      engine_version, synthetic bool, source_name)
+      engine_version, synthetic bool, source_name, consent_id)   -- consent in force at save, else NULL
+DataConsent(id, agreed_by, agreed_at, text_version, withdrawn_by, withdrawn_at)
+            -- one row each time sharing for model training is turned on; it is on while the newest row
+               has no withdrawn_at
 Detection(id, photo_id, cx, cy, contour JSON, length_px, length_um, area_px, solidity, defect,
           hollowness, gut, interior, cls, auto_cls, unsure, unsure_reason, clump_n, touches_edge,
           source "auto"|"corrected"|"manual", claude JSON)
@@ -799,6 +819,12 @@ Decision(id, scope "tank"|"line", tank_id, line_id, check_id, action, status
          "pending"|"approved"|"dismissed", created_at, decided_at, decided_by, note, is_example)
 ClaudeCall(id, kind, input_hash, model, input_tokens, output_tokens, created_at, result JSON, error)
 ```
+Tanks, rooms and lines made in Setup have no `geom`, `label_xy` or `card_xy`.
+
+**Older databases**: `create_all` makes new tables but never changes old ones, so `db.init_db()` adds
+each column in `db.ADDED_COLUMNS` with `ALTER TABLE` when it is missing. Every added column is nullable.
+It runs on each server start and seed; there is nothing to run by hand.
+
 Titles and CTAs come from the catalog, not the DB. The risk snapshot on `Check` matters: it proves
 later what the system said *before* a crash. Photos live at `data/photos/{check_id}/{photo_id}.jpg`.
 Uploads waiting to be saved go to `data/uploads/` and are deleted after 24 h.
@@ -815,6 +841,9 @@ Uploads waiting to be saved go to `data/uploads/` and are deleted after 24 h.
 | `POST /batches`, `POST /batches/{id}/close` | Start or close a batch |
 | `POST /analyze` (multipart `file`) | Save the upload and analyze it → `{token, width, height, um_per_px, calibration, photo_volume_ml, detections, summary}` |
 | `GET /samples`, `POST /samples/{name}/analyze` | List and analyze the synthetic photos in `fixtures/slides` and `fixtures/demo` |
+| `POST /analyze/{token}/scale` | `{um_per_px}` drawn by hand, or `{preset}` by name → the photo analyzed again with that scale (a grid in view still wins) |
+| `GET /settings`, `PATCH /settings` | The hatchery's `show_doses`, `grid_square_um`, `chamber_depth_mm` and microscope presets; PATCH changes the first three |
+| `PUT /settings/presets/{name}`, `DELETE /settings/presets/{name}` | `{um_per_px}`: save, replace or delete a microscope preset |
 | `POST /summarize` | `{detections, um_per_px, photo_volume_ml, sample}` → summary and estimate (used live while correcting) |
 | `POST /checks` | `{tank_id, sampled_at, photos:[{token, detections}], sample:{bucket_l, concentration}, water, notes}` → `{check_id, level, pattern, new_decisions}` |
 | `GET /checks`, `GET /checks/{id}` | List (filters: tank, room); one check with photos, detections and snapshot |
@@ -824,6 +853,12 @@ Uploads waiting to be saved go to `data/uploads/` and are deleted after 24 h.
 | `GET /photos/tree` | Rooms → tanks → checks, for the Photo library |
 | `GET /files/...` | Static photos from `data/` |
 | `GET /claude/status`, `POST /claude/second-opinion`, `POST /claude/explain` | §8 |
+| `GET /setup` | Hatchery details, rooms, lines and tanks (each with `delete_blocker`), and the consent |
+| `PUT /setup/hatchery` | `{name, user_name, user_role, user_initials?}`; creates the hatchery row when there is none |
+| `POST /setup/rooms`, `PUT`/`DELETE /setup/rooms/{id}` | `{id, name, kind, caption?}` |
+| `POST /setup/lines`, `PUT`/`DELETE /setup/lines/{id}` | `{id, name}` |
+| `POST /setup/tanks`, `PUT`/`DELETE /setup/tanks/{id}` | `{id, room_id, line_id?, volume_l}`. A duplicate id is 409; an unknown room or line, 422. Delete is 409 while batches, checks or decisions refer to the tank, tanks are in the room, or tanks or decisions refer to the line |
+| `PUT /setup/consent` | `{on}`. On records who agreed, when and the wording's version; off records when and by whom |
 
 ---
 
@@ -895,6 +930,15 @@ T-03's demo-live check uses seed 2031, which is byte-identical to `fixtures/demo
 **Honesty rules**: never present example or synthetic numbers as real hatchery results in the app,
 the video or the YC application. The UI keeps the "Example data" badge visible while example rows
 exist.
+
+**Training labels**: `cd backend && uv run python -m app.export_labels --out <dir>` exports the photos
+saved while sharing for model training was on (§4.8), and only while it is still on; otherwise it
+exports nothing and exits with an error. Example rows are never exported, and synthetic photos only with
+`--include-synthetic`. Each photo becomes `images/<photo id>.jpg` and `labels/<photo id>.json`, a
+COCO-style file with that one image (`um_per_px`, `calibration`, `consent_version`) and one annotation per
+larva: the outline as a polygon, `category_id` live 1 / abnormal 2 / dead 3, `bbox`, `area`, `length_um`,
+`length_px`, `label_source` (auto, corrected or manual), `auto_class`, `unsure`, `clump_n` and
+`touches_edge`. "Not a larva" objects are left out.
 
 ---
 
@@ -1075,6 +1119,9 @@ the plant's chemicals only.
 - Target: `buffer_target_omega` (3). Shown per 1,000 L and across the line's running tanks, with the effect on Ω and pH,
   a note to try it in a jar, and the product's handling warning.
 - Products: sodium carbonate, sodium hydroxide, sodium bicarbonate. The plant's choice lives in `settings.plant`.
+- Off by default (`settings.show_doses`), because the doses haven't been tried on real water. Until a hatchery has
+  reviewed them and turns this on, the buffer step names the product and says dose guidance is off, with no amounts.
+  The example hatchery turns it on.
 
 ### 16.4 Yield suggestions
 | Suggestion | When | Source |

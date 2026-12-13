@@ -1,0 +1,19 @@
+# Only what the image needs goes into the build context. Everything else stays out, including
+# .env, data/ (the database and photos), fixtures/real/ (no license) and node_modules.
+*
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/app/
+!frontend/
+!seed/
+!tools/
+!fixtures/demo/
+!fixtures/slides/
+
+**/.env
+**/.env.*
+**/__pycache__/
+frontend/node_modules/
+frontend/dist/
+data/
+fixtures/real/
