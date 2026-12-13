@@ -13,7 +13,8 @@
     "test": "cd backend && uv run pytest -q",
     "seed": "cd backend && uv run python -m app.seed --reset",
     "seed:full": "cd backend && uv run python -m app.seed --reset --full",
-    "slides": "uv run --project backend python tools/gen_slides.py fixtures/slides"
+    "slides": "uv run --project backend python tools/gen_slides.py fixtures/slides",
+    "stress": "uv run --project backend python tools/stress_eval.py data/stress"
   },
   "devDependencies": {
     "concurrently": "^10.0.6"

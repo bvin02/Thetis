@@ -1,6 +1,7 @@
 """Scale calibration from a counting-slide grid (SPEC §5.4). Pure functions."""
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -29,15 +30,31 @@ class GridResult:
         return self.spacing_px is not None
 
 
-def _find_lines(profile: np.ndarray, sigma: float, p: EngineParams) -> AxisGrid:
-    """Find grid lines in a per-column or per-row median profile of the difference image."""
-    n = len(profile)
+def _running_median(values: np.ndarray, window: int) -> np.ndarray:
+    half = window // 2
+    padded = np.pad(values, half, mode="reflect")
+    return np.median(np.lib.stride_tricks.sliding_window_view(padded, 2 * half + 1), axis=1)
+
+
+def _find_lines(profile: np.ndarray, sigma: float, p: EngineParams,
+                span: tuple[int, int] | None = None) -> AxisGrid:
+    """Find grid lines in a per-column or per-row median profile of the difference image.
+
+    `span` (lo, hi) limits the search to the columns or rows that cross enough of a round view. There the
+    rim shades the profile, so a line has to stand out from its neighbourhood and end inside the span on
+    both sides: a run cut off by the span's end is shading, not a line.
+    """
+    lo, hi = span if span is not None else (0, len(profile))
     skip = p.grid_border_skip_px
-    median = float(np.median(profile))
-    mad = float(np.median(np.abs(profile - median)))
+    inside = profile[lo:hi]
+    if span is not None:
+        inside = inside - _running_median(inside, p.grid_shading_window_px)
+    median = float(np.median(inside))
+    mad = float(np.median(np.abs(inside - median)))
     threshold = max(median + p.grid_peak_mad * mad, p.grid_peak_sigma * sigma)
-    above = np.flatnonzero(profile > threshold)
-    above = above[(above >= skip) & (above < n - skip)]
+    above = lo + np.flatnonzero(inside > threshold)
+    first, last = lo + skip, hi - skip - 1
+    above = above[(above >= first) & (above <= last)]
 
     groups: list[list[int]] = []
     for index in above:
@@ -51,8 +68,10 @@ def _find_lines(profile: np.ndarray, sigma: float, p: EngineParams) -> AxisGrid:
         start, end = group[0], group[-1]
         if end - start + 1 > p.grid_max_line_px:
             continue
+        if span is not None and (start == first or end == last):
+            continue
         axis.bands.append((start, end))
-        segment = profile[start : end + 1]
+        segment = inside[start - lo : end - lo + 1]
         axis.centres.append(start + int(np.argmax(segment)))
 
     if len(axis.centres) >= p.grid_min_lines:
@@ -65,10 +84,37 @@ def _find_lines(profile: np.ndarray, sigma: float, p: EngineParams) -> AxisGrid:
     return axis
 
 
-def find_grid(diff: np.ndarray, sigma: float, p: EngineParams = DEFAULT_ENGINE) -> GridResult:
-    """Look for a square grid in the difference image. Spacing is in the image's own px."""
-    x_axis = _find_lines(np.median(diff, axis=0), sigma, p)
-    y_axis = _find_lines(np.median(diff, axis=1), sigma, p)
+def _profile_in_view(diff: np.ndarray, in_view: np.ndarray, axis: int,
+                     p: EngineParams) -> tuple[np.ndarray, tuple[int, int] | None]:
+    """Median of each column (axis 0) or row (axis 1) over the pixels in view, and the span of those
+    that cross at least `grid_min_view_frac` of the widest chord. A grid line is long and straight;
+    near a round view's rim a short chord of shading would otherwise read as one."""
+    chord = in_view.sum(axis=axis)
+    long_enough = np.flatnonzero(chord >= p.grid_min_view_frac * chord.max())
+    if chord.max() == 0 or long_enough.size == 0:
+        return np.zeros(len(chord), np.float32), None
+    span = (int(long_enough[0]), int(long_enough[-1]) + 1)
+    with warnings.catch_warnings():  # columns wholly outside the view are all-NaN and outside the span
+        warnings.simplefilter("ignore", RuntimeWarning)
+        profile = np.nanmedian(np.where(in_view, diff, np.nan), axis=axis)
+    return profile, span
+
+
+def find_grid(diff: np.ndarray, sigma: float, p: EngineParams = DEFAULT_ENGINE,
+              in_view: np.ndarray | None = None) -> GridResult:
+    """Look for a square grid in the difference image. Spacing is in the image's own px.
+
+    `in_view` (bool, same shape) marks the lit field of view when the photo has a dark surround.
+    """
+    if in_view is None:
+        x_axis = _find_lines(np.median(diff, axis=0), sigma, p)
+        y_axis = _find_lines(np.median(diff, axis=1), sigma, p)
+    else:
+        axes = []
+        for axis in (0, 1):
+            profile, span = _profile_in_view(diff, in_view, axis, p)
+            axes.append(_find_lines(profile, sigma, p, span) if span is not None else AxisGrid())
+        x_axis, y_axis = axes
     result = GridResult(x=x_axis, y=y_axis)
     if x_axis.valid and y_axis.valid:
         sx, sy = x_axis.spacing_px, y_axis.spacing_px

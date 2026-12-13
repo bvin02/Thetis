@@ -160,6 +160,16 @@ class EngineParams:
     grid_min_spacing_px: float = 100.0
     grid_axis_agree: float = 0.05
     grid_band_pad_px: int = 3
+    grid_min_view_frac: float = 0.3  # in a round view, look for lines only where the chord is this share of the widest
+    grid_shading_window_px: int = 61  # in a round view, a line must stand out from the profile's median over this window
+    # Field of view: a phone photo through the eyepiece is a lit disc in a dark surround
+    view_smooth_px: float = 2.0  # blur on the ×bg_downsample copy, so larvae and debris don't break up the surround
+    view_lit_percentile: float = 95.0  # the lit level; most of the photo is lit even in a small round view
+    view_dark_frac: float = 0.35  # darker than this share of the lit level is outside the view
+    view_min_dark_frac: float = 0.002  # a dark region reaching the photo's edge must be this share of it to count
+    view_beyond_hull_frac: float = 0.5  # and this share of it must lie beyond the lit field's convex outline
+    view_margin_frac: float = 0.015  # of the long side: the soft rim, left out of the analysis
+    view_touch_px: int = 3  # an object this close to the rim is cut by it
     # Photo volume
     chamber_depth_mm: float = 1.0
     # Summary
