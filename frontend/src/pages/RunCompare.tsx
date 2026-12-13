@@ -5,7 +5,10 @@ import { Card, Row, Table } from '../components/setup/Panels'
 import { TopBar } from '../components/shell/TopBar'
 import { ErrorState, LoadingState } from '../components/ui'
 
-const SOURCE: Record<string, string> = { record: 'Run record', 'run sheet': 'Run sheet', 'water log': 'Water log' }
+const SOURCE: Record<string, string> = {
+  record: 'Run record', 'run sheet': 'Run sheet', 'water log': 'Water log', 'lab results': 'Lab results', 'algae fed': 'Algae fed',
+}
+const FACTORS_NOTE = 'Numbers are medians. The p-value is how often a gap this large would turn up if good and bad were shuffled at random; small means less likely to be chance.'
 
 function pText(p: number | null) {
   if (p === null) return '—'
@@ -107,7 +110,7 @@ export default function RunComparePage() {
           <Link to="/runs" className="text-[13px] text-brand underline-offset-2">All runs</Link>
           <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.025em]">What the bad runs had in common</h1>
           <p className="m-0 max-w-[72ch] text-[15px] leading-[1.55] text-ink-2">
-            Finished runs split into good and bad (poor or crashed), and how each factor differed between them, the clearest difference first.
+            Finished runs split into good and bad (poor or crashed), and how each factor differed between them, grouped by where it comes from, the clearest difference first in each group.
             A difference is a lead to check, not a cause.
           </p>
         </div>
@@ -117,11 +120,13 @@ export default function RunComparePage() {
             No finished runs with an outcome yet. <Link to="/runs" className="text-brand underline-offset-2">Import a past season</Link> to compare.
           </p>
         ) : (
-          <Card title="Factors" note="Numbers are medians. The p-value is how often a gap this large would turn up if good and bad were shuffled at random; small means less likely to be chance.">
-            <div className="flex flex-col">
-              {data.factors.map((factor) => <FactorBlock key={factor.key} factor={factor} />)}
-            </div>
-          </Card>
+          data.groups.map((group, index) => (
+            <Card key={group.key} title={group.label} note={index === 0 ? FACTORS_NOTE : undefined}>
+              <div className="flex flex-col">
+                {data.factors.filter((factor) => factor.group === group.key).map((factor) => <FactorBlock key={factor.key} factor={factor} />)}
+              </div>
+            </Card>
+          ))
         )}
       </div>
     </>

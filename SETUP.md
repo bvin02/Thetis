@@ -165,6 +165,18 @@ S26-05,T11,3/28/26,Hood Canal line B,"1,200,000","Iso, Pav",24.9,7.81,good,,2026
   `Broodstock`/`Brood source`/`Origin`, `Stocked`/`Eggs`, `Set`/`Set count`/`Eyed`, `Outcome`/`Result`/`Status`,
   `Crash day`, `Algae`/`Feed` (free text, kept as the run's algae) and `Notes`. Any other column is kept under its own
   name: numbers such as `Avg temp (C)` or `Min pH` as numbers, words as text. Both are compared.
+- **Optional lab, algae and microscope columns** (`fixtures/runs/example_season_lab_and_signs.csv` is a made-up season
+  with all of them):
+  - A bacteria count, one column per test, with the test in the header: `Vibrio CFU/mL`, `TCBS count`,
+    `Total bacteria`, `Marine agar`. Each becomes a lab result as written (`2.4e3`, `2,400`, `<10`, `>300 colonies`,
+    `TNTC`), dated the spawn date because a run sheet gives no sample date. A unit in the header (`CFU/mL`) is used for
+    cells that give none. `TNTC` and words such as `high` are saved with no number, with a note on the row.
+  - Algae composition: `Lipid %`, `Protein %`, `Carbs %` (or `Carbohydrate %`), shares of dry weight from 0 to 100,
+    saved on the run's algae. A share outside 0 to 100, or shares adding up to more than 100, go to the note.
+  - Microscope signs staff wrote down: `Stopped feeding`/`Feeding stopped day`/`Empty guts day`, `Stalled`/`Stalled
+    development`, `Gutballs`/`Gut balls`. A cell can say `yes`, `y`, `x`, `no`, `n`, a day (`day 4`, `d4`, `4`) or both
+    (`yes d4`). Stopped feeding keeps only a day, so a plain yes or no goes to the note. Anything else goes to the note
+    as written. A blank means not recorded.
 - **Outcome words**: good, ok, fine, set well, set ok, harvested count as good; poor, slow, low set, poor set as poor;
   crash, crashed, dead, failed, dumped, discarded, D/C as crashed. A day in the words (`dumped day 9`, `crash d7`) is the
   crash day when there's no Crash day column. A close typo such as `crahsed` is read as the nearest word, with a note on
@@ -193,6 +205,14 @@ What the comparison can say, and what it can't:
   A factor with a value on fewer than 3 runs in either group is marked "Too little data", never hidden.
 - Water factors need water readings during each run; an imported past season usually has none unless its water log is
   imported too. A run that crashed early has fewer days in its averages than one that ran its course.
+- Newer records are compared once any run has them, in their own groups: water in the **first 24 h** (the same water
+  factors, from readings between midnight on the spawn date and 24 h later, at the run's tank or on its line), **lab
+  results** (the highest count in the run for Vibrio, TCBS plates and total bacteria, each as log10, with a count written
+  as a limit such as `<10` taken at that limit and said so, a `TNTC` run left out of that factor, and counts in another
+  unit left out rather than converted), **algae quality** (the run's mean lipid, protein and carbohydrate %) and
+  **microscope signs** (stopped feeding, stalled development and gutballs, as yes or no and as the day). Signs are what
+  staff recorded, never read from photos. Lab results, algae shares, the signs, the result and the crash day can all be
+  added or changed on a run's page.
 
 ## What's in the repo
 | Path | What |

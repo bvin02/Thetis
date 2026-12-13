@@ -15,8 +15,9 @@ from datetime import date, datetime, timedelta
 from sqlmodel import Session, select
 
 from app import config, models
+from app.rules import lab as lab_rules
 from app.rules.text import fmt_when
-from app.services import sheets
+from app.services import run_records, sheets
 from app.services.setup import tank_blocker
 from app.services.sheets import EMPTY as _EMPTY
 from app.services.sheets import MissingYear, SheetError
@@ -25,8 +26,13 @@ from app.services.water_log import _NAME_WORDS, Places, Problem, _place_key, _to
 FIELD_LABELS = {
     "code": "Run", "tank": "Tank", "spawn_date": "Spawn date", "end_date": "End date", "broodstock": "Broodstock",
     "stocked": "Stocked", "set_count": "Set or eyed", "result": "Outcome", "crash_day": "Crash day", "algae": "Algae fed",
-    "note": "Note", "species": "Species",
+    "note": "Note", "species": "Species", "bacteria": "Bacteria count", "algae_lipid": "Algae lipid %",
+    "algae_protein": "Algae protein %", "algae_carb": "Algae carbohydrate %", "feeding_stopped": "Stopped feeding",
+    "stalled": "Stalled", "gutballs": "Gutballs",
 }
+# Fields a sheet may have more than one column for: each bacteria column is its own test
+MANY_COLUMNS = {"bacteria"}
+PCT_COLUMNS = {"algae_lipid": "lipid_pct", "algae_protein": "protein_pct", "algae_carb": "carb_pct"}
 MAX_PROBLEMS = 200
 NOTE_MAX_CHARS = 1000
 
@@ -82,6 +88,22 @@ def run_field_for(header: str) -> str | None:
         return "tank"
     if words & {"crash", "crashed"} and words & {"day", "days"}:
         return "crash_day"
+    # Before algae and feed, so "Algae lipid %" and "Feeding stopped" aren't taken for what was fed
+    if words & {"gutball", "gutballs"} or ("gut" in words and words & {"ball", "balls"}):
+        return "gutballs"
+    if (words & {"feeding", "feed", "eating"} and words & {"stopped", "stop", "stops", "off"}) or (
+            "empty" in words and words & {"gut", "guts"}) or tokens[:2] == ["not", "feeding"]:
+        return "feeding_stopped"
+    if words & {"stalled", "stall", "stalling", "arrested"}:
+        return "stalled"
+    if words & {"lipid", "lipids"}:
+        return "algae_lipid"
+    if words & {"protein", "proteins"}:
+        return "algae_protein"
+    if words & {"carb", "carbs", "carbohydrate", "carbohydrates"}:
+        return "algae_carb"
+    if words & {"vibrio", "tcbs", "bacteria", "bacterial", "cfu", "hpc", "tpc"} or "marine agar" in " ".join(tokens):
+        return "bacteria"
     if words & {"spawn", "spawned", "spawning", "fert", "fertilized", "fertilised", "fertilization", "fertilisation"} or (
             tokens in (["start"], ["start", "date"], ["started"], ["date", "started"])):
         if words & {"count", "number", "eggs", "females", "males"}:
@@ -140,7 +162,7 @@ def _columns(headers: list[str], body: list[list[str]], delimiter: str | None = 
         kind = run_field_for(name)
         column = Column(index=index, header=name, field=kind, decimal_comma=sheets.column_decimal_comma(cells, delimiter))
         # A second outcome or date column often says something the first doesn't, so it's kept, not dropped
-        second = bool(name) and kind in taken
+        second = bool(name) and kind in taken and kind not in MANY_COLUMNS
         if not name:
             column.field, column.note = None, "No header, so it was ignored."
         elif second:
@@ -156,7 +178,7 @@ def _columns(headers: list[str], body: list[list[str]], delimiter: str | None = 
             column.numeric = _mostly_numbers(cells, column.decimal_comma)
             kept = f"kept as {key} ({'numbers' if column.numeric else 'text'})"
             column.note = f"A second {FIELD_LABELS[kind]} column, so it was {kept}." if second else f"K{kept[1:]}."
-        if column.field and column.field != "extra":
+        if column.field and column.field not in ("extra", *MANY_COLUMNS):
             taken.add(column.field)
         columns.append(column)
     return columns
@@ -206,6 +228,26 @@ def parse_day(text: str) -> int | None:
     return int(match[1])
 
 
+_SIGN_BLANK = {"", "-", "--", "—", "–", "n/a", "na", "?", "not checked", "not recorded"}
+_SIGN_NO = {"no", "n", "none", "not seen", "neg", "negative", "false", "absent", "nil"}
+_SIGN_YES = r"(?:yes|y|x|seen|true|present|pos|positive|\+|✓|✔)"
+
+
+def read_sign(text: str) -> tuple[bool | None, int | None]:
+    """A microscope sign as staff note it: (seen, day). "yes", "x" -> (True, None); "day 4", "d4", "4", "yes d4" ->
+    (True, 4); "no" -> (False, None); blank -> (None, None). ValueError for anything else."""
+    raw = re.sub(r"\s+", " ", text.strip().lower())
+    if raw in _SIGN_BLANK:
+        return None, None
+    if raw in _SIGN_NO:
+        return False, None
+    match = re.fullmatch(rf"({_SIGN_YES})?[\s,:;(-]*(?:(?:day|d)\s*(\d{{1,3}})|(\d{{1,3}})(?:\s*days?)?)?\s*\)?", raw)
+    if not match or not any(match.groups()):
+        raise ValueError(text)
+    day = match[2] or match[3]
+    return True, int(day) if day else None
+
+
 def crash_day_in(text: str) -> int | None:
     """The day an outcome such as "dumped day 9" or "crash d7" says the run ended on."""
     match = re.search(r"(?i)(?<![a-z])(?:day|d)\s*(\d{1,3})(?!\d)|(?<!\d)(\d{1,3})\s*days?(?![a-z])", text)
@@ -236,6 +278,20 @@ def read_result(text: str) -> tuple[str, str | None, str | None] | None:
     return None
 
 
+_HEADER_UNIT = re.compile(r"(?i)\b(?:cfu|colonies)?\s*(?:/|per)\s*(?:\d+\s*)?(?:ml|l|g)\b")
+
+
+def with_header_unit(text: str, header: str) -> str:
+    """"2400" under "Vibrio CFU/mL" is 2400 CFU/mL: a cell with no unit takes the one its header names."""
+    unit = _HEADER_UNIT.search(header)
+    if unit is None or lab_rules.read_count(text).unit is not None or lab_rules.read_count(text).value is None:
+        return text
+    written = unit[0].strip()
+    if not written.lower().startswith(("cfu", "col")):
+        written = ("CFU " if written.lower().startswith("per") else "CFU") + written
+    return f"{text} {written}"
+
+
 # ---------------------------------------------------------------- reading a file
 
 
@@ -257,6 +313,9 @@ class Row:
     note: str | None
     species: str | None
     extra: dict
+    labs: list[tuple[str, str]] = field(default_factory=list)  # (test, result as written)
+    algae_pct: dict = field(default_factory=dict)  # lipid_pct, protein_pct, carb_pct
+    signs: dict = field(default_factory=dict)  # Batch sign fields
     duplicate: bool = False
 
     def signature(self) -> tuple:
@@ -309,7 +368,7 @@ def parse_sheet(data: bytes, session: Session, *, create_tanks: bool = True, tod
     if len(body) > config.RUN_SHEET_MAX_ROWS:
         raise RunSheetError(f"That file has more than {config.RUN_SHEET_MAX_ROWS:,} rows. Split it and import each part.")
     columns = _columns(header.cells, [cells for _, cells in body], table.delimiter)
-    by_field = {c.field: c for c in columns if c.field and c.field != "extra"}
+    by_field = {c.field: c for c in columns if c.field and c.field not in ("extra", *MANY_COLUMNS)}
     for needed in ("tank", "result"):
         if needed not in by_field:
             word = "Tank" if needed == "tank" else "Outcome (or Result)"
@@ -457,6 +516,73 @@ def parse_sheet(data: bytes, session: Session, *, create_tanks: bool = True, tod
             else:
                 extra[column.extra_key] = text[:200]
 
+        labs: list[tuple[str, str]] = []
+        for column in columns:
+            if column.field != "bacteria":
+                continue
+            text = cells[column.index].strip() if column.index < len(cells) else ""
+            if text.lower() in _EMPTY:
+                continue
+            result_text = with_header_unit(text, column.header)
+            count = lab_rules.read_count(result_text)
+            labs.append((column.header[:80], result_text[:200]))
+            if count.flag == "tntc":
+                problem(f"{text!r} is too many to count, so it was saved with no number.", column.header, "note")
+            elif count.value is None:
+                problem(f"{text!r} isn't a count, so it was saved as written with no number.", column.header, "note")
+            elif count.bound:
+                problem(f"{text!r} is a limit, so the comparison takes it at {count.value:g}.",
+                        column.header, "note")
+
+        algae_pct: dict = {}
+        for kind, key in PCT_COLUMNS.items():
+            column = by_field.get(kind)
+            text = cell(cells, kind)
+            if not text or column is None:
+                continue
+            try:
+                value = sheets.read_number(text, decimal_comma=column.decimal_comma)
+            except ValueError:
+                keep(kind, text, f"{text!r} isn't a number")
+                continue
+            if value.value is None:
+                continue
+            if not 0 <= value.value <= 100:
+                keep(kind, text, f"{text!r} isn't a share between 0 and 100%")
+                continue
+            if note := value.note(text):
+                problem(note, FIELD_LABELS[kind], "note")
+                kept.append(f"{FIELD_LABELS[kind]}: {text}")
+            algae_pct[key] = value.value
+        if sum(algae_pct.values()) > 100:
+            keep("algae_lipid", ", ".join(f"{v:g}%" for v in algae_pct.values()), "The algae shares add up to more than 100%")
+            algae_pct = {}
+
+        signs: dict = {}
+        for kind, seen_key, day_key in (("feeding_stopped", None, "feeding_stopped_day"),
+                                        ("stalled", "stalled_development", "stalled_day"),
+                                        ("gutballs", "gutballs_seen", "gutballs_day")):
+            column = by_field.get(kind)
+            # Read as typed: the sheet's blank words include "x", which here means the sign was seen
+            text = cells[column.index].strip() if column and column.index < len(cells) else ""
+            try:
+                seen, day = read_sign(text)
+            except ValueError:
+                keep(kind, text, f"Couldn't read {text!r} as yes, no or a day")
+                continue
+            if day is not None and day > config.RUN_MAX_DAY:
+                keep(kind, text, f"Day {day} is past any larval run")
+                continue
+            if seen_key is None:
+                # Only the day is kept for feeding; a plain yes or no has no field, so the note keeps it
+                if day is None and seen is not None:
+                    keep(kind, text, "There's a yes or no but no day")
+                    continue
+            elif seen is not None:
+                signs[seen_key] = seen
+            if day is not None:
+                signs[day_key] = day
+
         note = " ".join(filter(None, [cell(cells, "note"), f"As written on the sheet: {'; '.join(kept)}." if kept else ""]))
         code = cell(cells, "code") or f"{tank_text} {spawn.isoformat()}"
         parsed.rows.append(Row(
@@ -464,6 +590,7 @@ def parse_sheet(data: bytes, session: Session, *, create_tanks: bool = True, tod
             result=result, outcome=outcome, broodstock=cell(cells, "broodstock")[:80] or None, stocked=stocked,
             set_count=set_count, crash_day=crash_day, algae=cell(cells, "algae")[:200] or None,
             note=note[:NOTE_MAX_CHARS] or None, species=cell(cells, "species")[:40] or None, extra=extra,
+            labs=labs, algae_pct=algae_pct, signs=signs,
         ))
 
     _mark_duplicates(parsed, session)
@@ -493,7 +620,8 @@ def _row_view(row: Row, new_tanks: dict[str, str]) -> dict:
         "new_tank": row.tank_id is None, "spawn_date": row.spawn_date.isoformat(),
         "end_date": row.end_date.isoformat() if row.end_date else None, "result": row.result, "outcome": row.outcome,
         "broodstock": row.broodstock, "stocked": row.stocked, "set_count": row.set_count, "crash_day": row.crash_day,
-        "algae": row.algae, "extra": row.extra, "duplicate": row.duplicate,
+        "algae": row.algae, "extra": row.extra, "labs": [{"test": t, "result": r} for t, r in row.labs],
+        "algae_pct": row.algae_pct, "signs": row.signs, "duplicate": row.duplicate,
     }
 
 
@@ -591,13 +719,19 @@ def commit(session: Session, data: bytes, filename: str | None, *, create_tanks:
                 code=row.code, tank_id=tank_id, species=row.species or (hatchery.species if hatchery else "pacific_oyster"),
                 spawn_date=row.spawn_date, stocked=row.stocked or 0, status="closed", outcome=row.outcome,
                 closed_on=row.end_date, note=row.note, broodstock_source=row.broodstock, set_count=row.set_count,
-                result=row.result, crash_day=row.crash_day, extra=row.extra or None, import_id=record.id,
+                result=row.result, crash_day=row.crash_day, extra=row.extra or None, import_id=record.id, **row.signs,
             )
             session.add(batch)
             session.flush()
-            if row.algae:
-                session.add(models.AlgaeFeed(batch_id=batch.id, species_or_strain=row.algae, note="From the run sheet",
-                                             created_by=who))
+            if row.algae or row.algae_pct:
+                session.add(models.AlgaeFeed(batch_id=batch.id, species_or_strain=row.algae or run_records.UNNAMED_ALGAE,
+                                             note="From the run sheet", created_by=who, **row.algae_pct))
+            for test, result in row.labs:
+                lab = models.LabResult(batch_id=batch.id, sampled_on=row.spawn_date, test=test, result=result,
+                                       note="From the run sheet, which gives no sample date; dated the spawn date.",
+                                       created_by=who)
+                run_records.read_lab(lab)
+                session.add(lab)
         record.created_tanks = sorted(made.values())
         record.created_rooms = created_rooms or None
         session.add(record)

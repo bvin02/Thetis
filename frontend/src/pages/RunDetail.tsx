@@ -4,7 +4,7 @@ import type { ChangeEvent, FormEvent, ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { deleteJSON, postJSON } from '../api/client'
 import { useInvalidateAll, useRun } from '../api/hooks'
-import type { RunDetail } from '../api/types'
+import type { AlgaeFeedView, LabResultView, RunDetail } from '../api/types'
 import { Card, Row, RowActions, SmallButton, Table } from '../components/setup/Panels'
 import { TopBar } from '../components/shell/TopBar'
 import { useToast } from '../components/toastContext'
@@ -78,6 +78,16 @@ function WaterCard({ run }: { run: RunDetail }) {
       ) : (
         <p className="m-0 px-4 py-3 text-[13px] text-ink-3">{water.note ?? 'No water readings for this run.'}</p>
       )}
+      {water.first_rows.length > 0 && (
+        <div className="flex flex-col gap-3 border-t border-divider p-4">
+          <span className="text-xs text-ink-4">
+            First 24 hours, from midnight on the spawn date: {water.first_readings} {water.first_readings === 1 ? 'reading' : 'readings'}
+          </span>
+          <div className="grid grid-cols-3 gap-x-4 gap-y-3 max-[660px]:grid-cols-2">
+            {water.first_rows.map((row) => <Fact key={row.key} label={row.label}><span className="tnum">{row.value}</span></Fact>)}
+          </div>
+        </div>
+      )}
     </Card>
   )
 }
@@ -122,28 +132,82 @@ function RemoveButton({ url, what, label }: { url: string; what: string; label: 
   return <SmallButton label={label} onClick={() => remove.mutate()}>{remove.isPending ? 'Removing…' : 'Remove'}</SmallButton>
 }
 
+/** A number field's text as the API wants it: empty is null (cleared), anything else a number. */
+function numberOrNull(text: string) {
+  return text.trim() === '' ? null : Number(text)
+}
+
+function numberText(value: number | null) {
+  return value === null ? '' : String(value)
+}
+
+function pctText(feed: AlgaeFeedView) {
+  const parts = [feed.lipid_pct, feed.protein_pct, feed.carb_pct]
+  return parts.every((part) => part === null) ? '—' : parts.map((part) => part ?? '–').join(' / ')
+}
+
+function SaveRow({ editing, pending, error, disabled, add, onCancel }: {
+  editing: boolean; pending: boolean; error: unknown; disabled: boolean; add: string; onCancel: () => void
+}) {
+  return (
+    <div className="col-span-full flex flex-wrap items-center justify-end gap-3">
+      {error !== null && <p role="alert" className="m-0 flex-1 text-[13px] text-critical-text">{errorText(error, "That didn't save.")}</p>}
+      {editing && <button type="button" className="ghost max-[660px]:!h-11" onClick={onCancel}>Cancel</button>}
+      <button type="submit" className="solid max-[660px]:!h-11" disabled={disabled || pending}>
+        {pending && <Spinner light />}
+        {editing ? 'Save changes' : add}
+      </button>
+    </div>
+  )
+}
+
+const EMPTY_FEED = { fed_on: '', species_or_strain: '', culture_batch: '', amount: '', lipid_pct: '', protein_pct: '', carb_pct: '', note: '' }
+
 function AlgaeCard({ run }: { run: RunDetail }) {
-  const [form, setForm] = useState({ fed_on: '', species_or_strain: '', culture_batch: '', amount: '', note: '' })
+  const [form, setForm] = useState(EMPTY_FEED)
+  const [editing, setEditing] = useState<number | null>(null)
   const invalidate = useInvalidateAll()
   const toast = useToast()
+  const reset = () => { setForm(EMPTY_FEED); setEditing(null) }
   const save = useMutation({
-    mutationFn: () => postJSON(`/api/runs/${run.id}/algae`, { ...form, fed_on: form.fed_on || null }),
+    mutationFn: () => {
+      const body = {
+        ...form, fed_on: form.fed_on || null, lipid_pct: numberOrNull(form.lipid_pct), protein_pct: numberOrNull(form.protein_pct),
+        carb_pct: numberOrNull(form.carb_pct),
+      }
+      return editing === null
+        ? postJSON(`/api/runs/${run.id}/algae`, body)
+        : postJSON(`/api/runs/${run.id}/algae/${editing}`, body, 'PATCH')
+    },
     onSuccess: async () => {
       await invalidate()
-      toast('Feeding saved.')
-      setForm({ fed_on: '', species_or_strain: '', culture_batch: '', amount: '', note: '' })
+      toast(editing === null ? 'Feeding saved.' : 'Feeding changed.')
+      reset()
     },
   })
+  const edit = (feed: AlgaeFeedView) => {
+    setEditing(feed.id)
+    setForm({
+      fed_on: feed.fed_on ?? '', species_or_strain: feed.species_or_strain, culture_batch: feed.culture_batch ?? '',
+      amount: feed.amount ?? '', lipid_pct: numberText(feed.lipid_pct), protein_pct: numberText(feed.protein_pct),
+      carb_pct: numberText(feed.carb_pct), note: feed.note ?? '',
+    })
+  }
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (form.species_or_strain.trim()) save.mutate()
   }
   const set = (key: keyof typeof form) => (event: ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: event.target.value })
+  const pct = (key: 'lipid_pct' | 'protein_pct' | 'carb_pct', id: string, label: string) => (
+    <Field id={id} label={label}>
+      <input id={id} type="number" inputMode="decimal" min={0} max={100} step="any" className="field tnum max-[660px]:!h-11" value={form[key]} onChange={set(key)} />
+    </Field>
+  )
   return (
-    <Card title="Algae fed">
+    <Card title="Algae fed" note="Lipid, protein and carbohydrate are shares of dry weight from the algae room's own analysis, when it has one.">
       <Table
-        columns="112px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1fr) 80px"
-        headers={['Fed on', 'Species or strain', 'Culture batch', 'Amount', 'Note', '']}
+        columns="112px minmax(0, 1.3fr) minmax(0, 0.9fr) minmax(0, 0.7fr) minmax(0, 1fr) minmax(0, 0.9fr) 136px"
+        headers={['Fed on', 'Species or strain', 'Culture batch', 'Amount', 'Lipid / protein / carb %', 'Note', '']}
         empty={run.algae.length === 0 ? 'No feedings recorded.' : null}
       >
         {run.algae.map((feed) => (
@@ -152,12 +216,16 @@ function AlgaeCard({ run }: { run: RunDetail }) {
             <span className="min-w-0 truncate text-ink">{feed.species_or_strain}</span>
             <span className="min-w-0 truncate">{feed.culture_batch ?? '—'}</span>
             <span className="min-w-0 truncate">{feed.amount ?? '—'}</span>
+            <span className="tnum min-w-0 truncate">{pctText(feed)}</span>
             <span className="min-w-0 truncate">{feed.note ?? '—'}</span>
-            <RowActions><RemoveButton url={`/api/runs/${run.id}/algae/${feed.id}`} what="Feeding" label={`Remove ${feed.species_or_strain}`} /></RowActions>
+            <RowActions>
+              <SmallButton label={`Edit ${feed.species_or_strain}`} onClick={() => edit(feed)}>Edit</SmallButton>
+              <RemoveButton url={`/api/runs/${run.id}/algae/${feed.id}`} what="Feeding" label={`Remove ${feed.species_or_strain}`} />
+            </RowActions>
           </Row>
         ))}
       </Table>
-      <form onSubmit={submit} className="grid grid-cols-5 gap-3 border-t border-divider p-4 max-[900px]:grid-cols-2 max-[660px]:grid-cols-1">
+      <form onSubmit={submit} className="grid grid-cols-4 gap-3 border-t border-divider p-4 max-[900px]:grid-cols-2 max-[660px]:grid-cols-1">
         <Field id="feed-on" label="Fed on">
           <input id="feed-on" type="date" className="field tnum max-[660px]:!h-11" value={form.fed_on} max={today()} min={run.spawn_date} onChange={set('fed_on')} />
         </Field>
@@ -170,16 +238,14 @@ function AlgaeCard({ run }: { run: RunDetail }) {
         <Field id="feed-amount" label="Amount">
           <input id="feed-amount" className="field max-[660px]:!h-11" value={form.amount} placeholder="40 L" onChange={set('amount')} />
         </Field>
+        {pct('lipid_pct', 'feed-lipid', 'Lipid %')}
+        {pct('protein_pct', 'feed-protein', 'Protein %')}
+        {pct('carb_pct', 'feed-carb', 'Carbohydrate %')}
         <Field id="feed-note" label="Note">
           <input id="feed-note" className="field max-[660px]:!h-11" value={form.note} onChange={set('note')} />
         </Field>
-        <div className="col-span-full flex flex-wrap items-center justify-end gap-3">
-          {save.isError && <p role="alert" className="m-0 flex-1 text-[13px] text-critical-text">{errorText(save.error, "That didn't save.")}</p>}
-          <button type="submit" className="solid max-[660px]:!h-11" disabled={!form.species_or_strain.trim() || save.isPending}>
-            {save.isPending && <Spinner light />}
-            Add feeding
-          </button>
-        </div>
+        <SaveRow editing={editing !== null} pending={save.isPending} error={save.isError ? save.error : null}
+          disabled={!form.species_or_strain.trim()} add="Add feeding" onCancel={reset} />
       </form>
     </Card>
   )
@@ -188,16 +254,24 @@ function AlgaeCard({ run }: { run: RunDetail }) {
 function LabCard({ run }: { run: RunDetail }) {
   const empty = { sampled_on: today(), test: '', result: '', lab: '', note: '' }
   const [form, setForm] = useState(empty)
+  const [editing, setEditing] = useState<number | null>(null)
   const invalidate = useInvalidateAll()
   const toast = useToast()
+  const reset = () => { setForm(empty); setEditing(null) }
   const save = useMutation({
-    mutationFn: () => postJSON(`/api/runs/${run.id}/labs`, form),
+    mutationFn: () => editing === null
+      ? postJSON(`/api/runs/${run.id}/labs`, form)
+      : postJSON(`/api/runs/${run.id}/labs/${editing}`, form, 'PATCH'),
     onSuccess: async () => {
       await invalidate()
-      toast('Lab result saved.')
-      setForm(empty)
+      toast(editing === null ? 'Lab result saved.' : 'Lab result changed.')
+      reset()
     },
   })
+  const edit = (lab: LabResultView) => {
+    setEditing(lab.id)
+    setForm({ sampled_on: lab.sampled_on, test: lab.test, result: lab.result, lab: lab.lab ?? '', note: lab.note ?? '' })
+  }
   const valid = form.sampled_on !== '' && form.test.trim() !== '' && form.result.trim() !== ''
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -205,10 +279,10 @@ function LabCard({ run }: { run: RunDetail }) {
   }
   const set = (key: keyof typeof form) => (event: ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: event.target.value })
   return (
-    <Card title="Lab results" note="Results as the lab wrote them, for the record and for later comparison.">
+    <Card title="Lab results" note="Results as the lab wrote them. A bacterial count is read from the result, such as 2.4e3 CFU/mL or <10, for the comparison.">
       <Table
-        columns="112px minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 1fr) 80px"
-        headers={['Sampled', 'Test', 'Result', 'Lab', 'Note', '']}
+        columns="112px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.7fr) minmax(0, 0.9fr) 136px"
+        headers={['Sampled', 'Test', 'Result', 'Read as', 'Lab', 'Note', '']}
         empty={run.labs.length === 0 ? 'No lab results recorded.' : null}
       >
         {run.labs.map((lab) => (
@@ -216,9 +290,15 @@ function LabCard({ run }: { run: RunDetail }) {
             <span className="tnum">{day(lab.sampled_on)}</span>
             <span className="min-w-0 truncate text-ink">{lab.test}</span>
             <span className="min-w-0 truncate">{lab.result}</span>
+            <span className="min-w-0 truncate" title={lab.test_kind === 'other' ? undefined : lab.test_kind_label}>
+              {lab.count_text ?? '—'}{lab.count_text && lab.test_kind !== 'other' ? ` · ${lab.test_kind_label}` : ''}
+            </span>
             <span className="min-w-0 truncate">{lab.lab ?? '—'}</span>
             <span className="min-w-0 truncate">{lab.note ?? '—'}</span>
-            <RowActions><RemoveButton url={`/api/runs/${run.id}/labs/${lab.id}`} what="Lab result" label={`Remove ${lab.test}`} /></RowActions>
+            <RowActions>
+              <SmallButton label={`Edit ${lab.test}`} onClick={() => edit(lab)}>Edit</SmallButton>
+              <RemoveButton url={`/api/runs/${run.id}/labs/${lab.id}`} what="Lab result" label={`Remove ${lab.test}`} />
+            </RowActions>
           </Row>
         ))}
       </Table>
@@ -238,13 +318,90 @@ function LabCard({ run }: { run: RunDetail }) {
         <Field id="lab-note" label="Note">
           <input id="lab-note" className="field max-[660px]:!h-11" value={form.note} onChange={set('note')} />
         </Field>
-        <div className="col-span-full flex flex-wrap items-center justify-end gap-3">
-          {save.isError && <p role="alert" className="m-0 flex-1 text-[13px] text-critical-text">{errorText(save.error, "That didn't save.")}</p>}
-          <button type="submit" className="solid max-[660px]:!h-11" disabled={!valid || save.isPending}>
-            {save.isPending && <Spinner light />}
-            Add lab result
-          </button>
-        </div>
+        <SaveRow editing={editing !== null} pending={save.isPending} error={save.isError ? save.error : null}
+          disabled={!valid} add="Add lab result" onCancel={reset} />
+      </form>
+    </Card>
+  )
+}
+
+type Seen = '' | 'yes' | 'no'
+
+function seenText(value: boolean | null): Seen {
+  return value === null ? '' : value ? 'yes' : 'no'
+}
+
+function seenValue(value: Seen) {
+  return value === '' ? null : value === 'yes'
+}
+
+function signsForm(run: RunDetail) {
+  return {
+    result: run.result_from === 'record' ? run.result ?? '' : '', crash_day: numberText(run.crash_day),
+    feeding_stopped_day: numberText(run.signs.feeding_stopped_day),
+    stalled: seenText(run.signs.stalled_development), stalled_day: numberText(run.signs.stalled_day),
+    gutballs: seenText(run.signs.gutballs_seen), gutballs_day: numberText(run.signs.gutballs_day),
+  }
+}
+
+/** The run's own call and the signs staff saw under the microscope. Typed in, never read from photos. */
+function SignsCard({ run }: { run: RunDetail }) {
+  const [form, setForm] = useState(() => signsForm(run))
+  const invalidate = useInvalidateAll()
+  const toast = useToast()
+  const save = useMutation({
+    mutationFn: () => postJSON(`/api/runs/${run.id}`, {
+      result: form.result || null, crash_day: numberOrNull(form.crash_day),
+      feeding_stopped_day: numberOrNull(form.feeding_stopped_day),
+      stalled_development: seenValue(form.stalled), stalled_day: numberOrNull(form.stalled_day),
+      gutballs_seen: seenValue(form.gutballs), gutballs_day: numberOrNull(form.gutballs_day),
+    }, 'PATCH'),
+    onSuccess: async () => {
+      await invalidate()
+      toast('Outcome and signs saved.')
+    },
+  })
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    save.mutate()
+  }
+  const set = (key: keyof typeof form) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+    setForm({ ...form, [key]: event.target.value })
+  const dayField = (key: 'crash_day' | 'feeding_stopped_day' | 'stalled_day' | 'gutballs_day', id: string, label: string) => (
+    <Field id={id} label={label}>
+      <input id={id} type="number" inputMode="numeric" min={0} max={120} step={1} className="field tnum max-[660px]:!h-11"
+        value={form[key]} placeholder="Day from spawn" onChange={set(key)} />
+    </Field>
+  )
+  const seenField = (key: 'stalled' | 'gutballs', id: string, label: string) => (
+    <Field id={id} label={label}>
+      <select id={id} className="field max-[660px]:!h-11" value={form[key]} onChange={set(key)}>
+        <option value="">Not recorded</option>
+        <option value="yes">Yes</option>
+        <option value="no">No</option>
+      </select>
+    </Field>
+  )
+  return (
+    <Card title="Outcome and microscope signs" note="What staff saw and wrote down. Blank means not recorded, and a run is left out of a sign's comparison until it has one.">
+      <form onSubmit={submit} className="grid grid-cols-4 gap-3 p-4 max-[900px]:grid-cols-2 max-[660px]:grid-cols-1">
+        <Field id="run-result" label="Result">
+          <select id="run-result" className="field max-[660px]:!h-11" value={form.result} onChange={set('result')}>
+            <option value="">{run.outcome ? 'From how it ended' : 'Not recorded'}</option>
+            <option value="good">Good</option>
+            <option value="poor">Poor</option>
+            <option value="crashed">Crashed</option>
+          </select>
+        </Field>
+        {dayField('crash_day', 'run-crash-day', 'Crash day')}
+        {dayField('feeding_stopped_day', 'run-feeding-day', 'Stopped feeding, day')}
+        <span aria-hidden="true" className="max-[900px]:hidden" />
+        {seenField('stalled', 'run-stalled', 'Development stalled')}
+        {dayField('stalled_day', 'run-stalled-day', 'Stalled, day')}
+        {seenField('gutballs', 'run-gutballs', 'Gutballs seen')}
+        {dayField('gutballs_day', 'run-gutballs-day', 'Gutballs, day first seen')}
+        <SaveRow editing={false} pending={save.isPending} error={save.isError ? save.error : null} disabled={false}
+          add="Save outcome and signs" onCancel={() => undefined} />
       </form>
     </Card>
   )
@@ -270,6 +427,7 @@ export default function RunDetailPage() {
           <p className="m-0 text-[15px] text-ink-2">{run.tank_id} · spawned {day(run.spawn_date)} · {resultText(run).toLowerCase()}</p>
         </div>
         <RecordCard run={run} />
+        <SignsCard key={JSON.stringify([run.result, run.result_from, run.crash_day, run.signs])} run={run} />
         <WaterCard run={run} />
         <ChecksCard run={run} />
         <AlgaeCard run={run} />

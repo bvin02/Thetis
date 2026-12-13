@@ -1,7 +1,9 @@
-"""Run records: past-season import, each run's record, algae fed and lab results, and the good-versus-bad comparison."""
+"""Run records: past-season import, each run's record and signs, algae fed and lab results, and the good-versus-bad
+comparison."""
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
@@ -77,6 +79,21 @@ class FeedBody(BaseModel):
     species_or_strain: str = Field(min_length=1, max_length=80)
     culture_batch: str | None = Field(default=None, max_length=80)
     amount: str | None = Field(default=None, max_length=40)
+    lipid_pct: float | None = Field(default=None, ge=0, le=100)
+    protein_pct: float | None = Field(default=None, ge=0, le=100)
+    carb_pct: float | None = Field(default=None, ge=0, le=100)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class FeedChange(BaseModel):
+    """Only the fields sent change; a field sent as null is cleared."""
+    fed_on: date | None = None
+    species_or_strain: str = Field(default="", max_length=80)
+    culture_batch: str | None = Field(default=None, max_length=80)
+    amount: str | None = Field(default=None, max_length=40)
+    lipid_pct: float | None = Field(default=None, ge=0, le=100)
+    protein_pct: float | None = Field(default=None, ge=0, le=100)
+    carb_pct: float | None = Field(default=None, ge=0, le=100)
     note: str | None = Field(default=None, max_length=500)
 
 
@@ -88,12 +105,59 @@ class LabBody(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+class LabChange(BaseModel):
+    sampled_on: date | None = None
+    test: str = Field(default="", max_length=80)
+    result: str = Field(default="", max_length=200)
+    lab: str | None = Field(default=None, max_length=80)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class RunChange(BaseModel):
+    """The run's own call and the signs staff noted. Only the fields sent change; null clears one."""
+    result: Literal["good", "poor", "crashed"] | None = None
+    crash_day: int | None = None
+    feeding_stopped_day: int | None = None
+    stalled_development: bool | None = None
+    stalled_day: int | None = None
+    gutballs_seen: bool | None = None
+    gutballs_day: int | None = None
+
+
+def _sent(body: BaseModel, required: tuple[str, ...] = ()) -> dict:
+    changes = body.model_dump(include=body.model_fields_set)
+    for key in required:
+        if key in changes and changes[key] is None:
+            raise HTTPException(422, f"{key} can't be cleared.")
+    return changes
+
+
+@router.patch("/{run_id}")
+def update_run(run_id: int, body: RunChange, session: Session = Depends(get_session)) -> dict:
+    try:
+        return run_records.update_run(session, run_id, _sent(body))
+    except KeyError:
+        raise HTTPException(404, "No such run") from None
+    except run_records.RunError as error:
+        raise HTTPException(422, str(error)) from None
+
+
 @router.post("/{run_id}/algae", status_code=201)
 def add_feed(run_id: int, body: FeedBody, session: Session = Depends(get_session)) -> dict:
     try:
         return run_records.add_feed(session, run_id, **body.model_dump())
     except KeyError:
         raise HTTPException(404, "No such run") from None
+    except run_records.RunError as error:
+        raise HTTPException(422, str(error)) from None
+
+
+@router.patch("/{run_id}/algae/{feed_id}")
+def update_feed(run_id: int, feed_id: int, body: FeedChange, session: Session = Depends(get_session)) -> dict:
+    try:
+        return run_records.update_feed(session, run_id, feed_id, _sent(body, ("species_or_strain",)))
+    except KeyError:
+        raise HTTPException(404, "No such feeding") from None
     except run_records.RunError as error:
         raise HTTPException(422, str(error)) from None
 
@@ -111,6 +175,16 @@ def add_lab(run_id: int, body: LabBody, session: Session = Depends(get_session))
         return run_records.add_lab(session, run_id, **body.model_dump())
     except KeyError:
         raise HTTPException(404, "No such run") from None
+    except run_records.RunError as error:
+        raise HTTPException(422, str(error)) from None
+
+
+@router.patch("/{run_id}/labs/{lab_id}")
+def update_lab(run_id: int, lab_id: int, body: LabChange, session: Session = Depends(get_session)) -> dict:
+    try:
+        return run_records.update_lab(session, run_id, lab_id, _sent(body, ("sampled_on", "test", "result")))
+    except KeyError:
+        raise HTTPException(404, "No such lab result") from None
     except run_records.RunError as error:
         raise HTTPException(422, str(error)) from None
 

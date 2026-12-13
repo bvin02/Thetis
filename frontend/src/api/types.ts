@@ -766,9 +766,19 @@ export interface RunView {
   crash_day: number | null
   extra: Record<string, number | string>
   note: string | null
+  signs: RunSigns
   n_checks: number
   imported: boolean
   is_example: boolean
+}
+
+/** Microscope signs as staff wrote them down. null: not recorded. */
+export interface RunSigns {
+  feeding_stopped_day: number | null
+  stalled_development: boolean | null
+  stalled_day: number | null
+  gutballs_seen: boolean | null
+  gutballs_day: number | null
 }
 
 export interface AlgaeFeedView {
@@ -777,6 +787,9 @@ export interface AlgaeFeedView {
   species_or_strain: string
   culture_batch: string | null
   amount: string | null
+  lipid_pct: number | null
+  protein_pct: number | null
+  carb_pct: number | null
   note: string | null
   created_by: string | null
 }
@@ -789,12 +802,22 @@ export interface LabResultView {
   lab: string | null
   note: string | null
   created_by: string | null
+  test_kind: 'vibrio' | 'tcbs' | 'total' | 'other'
+  test_kind_label: string
+  count: number | null
+  count_unit: string | null
+  count_bound: '<' | '>' | null
+  count_flag: 'tntc' | null
+  count_text: string | null
 }
 
 export interface RunDetail extends RunView {
   water: {
     factors: Record<string, number>
     rows: { key: string; label: string; value: number }[]
+    first: Record<string, number>
+    first_rows: { key: string; label: string; value: number }[]
+    first_readings: number
     readings: number
     window: [string, string] | null
     note: string | null
@@ -829,6 +852,9 @@ export interface RunSheetRow {
   crash_day: number | null
   algae: string | null
   extra: Record<string, number | string>
+  labs: { test: string; result: string }[]
+  algae_pct: Partial<Record<'lipid_pct' | 'protein_pct' | 'carb_pct', number>>
+  signs: Partial<RunSigns>
   duplicate: boolean
 }
 
@@ -865,6 +891,7 @@ export interface CompareFactor {
   label: string
   kind: 'number' | 'category'
   source: string
+  group: string
   n_good: number
   n_bad: number
   evidence: Evidence
@@ -889,6 +916,7 @@ export interface RunComparison {
   n_bad: number
   enough_runs: boolean
   notes: string[]
+  groups: { key: string; label: string }[]
   factors: CompareFactor[]
   min_runs: number
   min_per_group: number
