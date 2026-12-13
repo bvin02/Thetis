@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from app import db, models
+from app import config, db, models
 from app.main import app
 from app.rules import compare
 from app.rules.lab import kind_of_test, log_count, read_count
@@ -315,3 +315,17 @@ def test_the_run_sheet_carries_counts_algae_shares_and_signs(client):
     with Session(db.get_engine()) as session:
         assert session.exec(select(models.LabResult)).all() == [] and session.exec(select(models.AlgaeFeed)).all() == []
         assert not session.exec(select(models.Batch).where(models.Batch.code.in_(["Q1", "Q2", "Q3"]))).all()
+
+
+def test_the_example_season_with_lab_counts_and_signs(client):
+    """The second example file: made up, so the test checks it reads whole, not what it shows."""
+    data = (config.FIXTURES_DIR / "runs" / "example_season_lab_and_signs.csv").read_bytes()
+    assert data.startswith(b"# EXAMPLE DATA")
+    body = _upload(client, "import", data).json()
+    assert body["rows_saved"] == 24 and body["rows_skipped"] == 0 and body["cells_left_out"] == 0
+    result = client.get("/api/runs/compare").json()
+    assert result["enough_runs"] and [g["key"] for g in result["groups"]] == ["record", "water", "lab", "algae", "signs"]
+    keys = {f["key"] for f in result["factors"]}
+    assert {"lab:vibrio", "lab:tcbs", "algae_lipid_pct", "algae_protein_pct", "sign_gutballs", "sign_stalled"} <= keys
+    assert _factor(result, "lab:vibrio")["n_good"] + _factor(result, "lab:vibrio")["n_bad"] == 24
+    assert _factor(result, "lab:tcbs")["n_good"] + _factor(result, "lab:tcbs")["n_bad"] == 23  # one TNTC
