@@ -23,6 +23,8 @@ const PAGES: { label: string; to: string; words?: string }[] = [
   { label: 'Decisions', to: '/decisions', words: 'actions recommended approve' },
   { label: 'Photo library', to: '/photos', words: 'images pictures' },
   { label: 'Water log', to: '/water', words: 'water readings import csv temperature salinity ph omega oxygen intake' },
+  { label: 'Runs', to: '/runs', words: 'batches past season outcomes import compare good bad crash broodstock algae lab results' },
+  { label: 'Compare runs', to: '/runs/compare', words: 'good bad runs crash pattern difference season' },
   { label: 'Setup', to: '/setup', words: 'rooms lines tanks hatchery settings data sharing consent' },
 ]
 

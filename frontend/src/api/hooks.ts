@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getJSON, postJSON } from './client'
-import type { AdvisorPage, DecisionView, Floor, HatcherySettings, SetupView, TankDetail, WaterImport } from './types'
+import type { AdvisorPage, DecisionView, Floor, HatcherySettings, RunComparison, RunDetail, RunImport, RunView, SetupView, TankDetail, WaterImport } from './types'
 
 export function useFloor() {
   return useQuery({
@@ -28,7 +28,7 @@ export function useInvalidateAll() {
   const client = useQueryClient()
   return () =>
     Promise.all(
-      [['floor'], ['tank'], ['tanks'], ['decisions'], ['checks'], ['check'], ['photos-tree'], ['advisor'], ['setup'], ['water-imports']].map((queryKey) =>
+      [['floor'], ['tank'], ['tanks'], ['decisions'], ['checks'], ['check'], ['photos-tree'], ['advisor'], ['setup'], ['water-imports'], ['runs'], ['run'], ['run-imports'], ['run-compare']].map((queryKey) =>
         client.invalidateQueries({ queryKey }),
       ),
     )
@@ -84,6 +84,22 @@ export function useSetup() {
 
 export function useWaterImports() {
   return useQuery({ queryKey: ['water-imports'], queryFn: () => getJSON<{ imports: WaterImport[] }>('/api/water/imports') })
+}
+
+export function useRuns() {
+  return useQuery({ queryKey: ['runs'], queryFn: () => getJSON<{ runs: RunView[] }>('/api/runs') })
+}
+
+export function useRun(runId: string | undefined) {
+  return useQuery({ queryKey: ['run', runId], queryFn: () => getJSON<RunDetail>(`/api/runs/${runId}`), enabled: !!runId })
+}
+
+export function useRunImports() {
+  return useQuery({ queryKey: ['run-imports'], queryFn: () => getJSON<{ imports: RunImport[] }>('/api/runs/imports') })
+}
+
+export function useRunComparison() {
+  return useQuery({ queryKey: ['run-compare'], queryFn: () => getJSON<RunComparison>('/api/runs/compare') })
 }
 
 export interface SessionState {

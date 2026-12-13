@@ -83,6 +83,15 @@ WATER_LIMITS: dict[str, tuple[float, float]] = {
 WATER_LOG_MAX_BYTES = 5 * 1024 * 1024
 WATER_LOG_MAX_ROWS = 20000
 WATER_LOG_PREVIEW_ROWS = 20
+# Past-season run sheets and the good-versus-bad comparison (rules/compare.py)
+RUN_SHEET_MAX_BYTES = 2 * 1024 * 1024
+RUN_SHEET_MAX_ROWS = 5000
+RUN_SHEET_PREVIEW_ROWS = 20
+COMPARE_MIN_RUNS = 5  # fewer good or bad runs than this: too few to call any pattern
+COMPARE_MIN_PER_GROUP = 3  # a factor needs a value on this many runs in each group to be compared
+COMPARE_EXACT_MAX_RUNS = 300  # the exact test's counting grows with the square of the runs; past this, shuffle instead
+COMPARE_SHUFFLES = 10000
+COMPARE_SEED = 20261211  # fixed, so the same runs always give the same p-values
 ENGINE_VERSION = "cv-0.1"
 RULES_VERSION = "rules-0.1"
 
@@ -231,6 +240,9 @@ DEFAULTS: dict = {
     "plant": {"buffer": "sodium_carbonate", "disinfectant": "sodium_hypochlorite"},
     # Buffer doses haven't been tried on real water: no amounts until a hatchery has reviewed them and turns this on
     "show_doses": False,
+    # The image rules can't tell a pathogen from photos. Until a hatchery has checked the pattern against its own lab
+    # results and turns this on, it is described by what was seen and no pathogen-specific step is offered.
+    "show_pathogen_patterns": False,
     # Advisor: buffering
     "buffer_target_omega": 3.0,
     "assumed_alkalinity_umol_kg_at_35": 2300.0,  # used only when one of pH and Ω is missing

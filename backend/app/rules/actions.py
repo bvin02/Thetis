@@ -119,7 +119,9 @@ def actions_for(assessment: Assessment, tank_id: str, line_id: str | None, line_
     line = lambda action: PlannedAction("line", action, None, line_id)  # noqa: E731
 
     if pattern == "bacterial":
-        planned = [tank("isolate"), tank("sample_vibrio"), tank("restock")]
+        # Plating for Vibrio assumes the cause; it is offered only once the hatchery turns pathogen patterns on
+        named = cfg.get("show_pathogen_patterns")
+        planned = [tank("isolate"), tank("sample_vibrio"), tank("restock")] if named else [tank("isolate"), tank("restock")]
         check = assessment.check
         if check is not None and check.pct_dead is not None and check.pct_dead >= cfg["discard_dead_pct"]:
             planned.append(tank("discard"))

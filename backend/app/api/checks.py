@@ -249,7 +249,7 @@ def build_check_detail(check: models.Check, session: Session) -> dict:
             "level": check.level or "ok",
             "level_label": LEVEL_LABEL.get(check.level or "ok", "Normal"),
             "pattern": check.pattern,
-            "title": title_for(replay),
+            "title": title_for(replay, settings),
             "forecast": FORECAST.get(check.level or "ok", ""),
             "condition": condition_rows(replay, settings),
             "growth_um_day": check.growth_um_day,

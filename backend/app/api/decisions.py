@@ -76,7 +76,7 @@ def list_decisions(
             level = state.level if state else "empty"
             subtitle = ""
             if state is not None and state.assessment is not None:
-                subtitle = title_for(state.assessment)
+                subtitle = title_for(state.assessment, world.cfg)
             elif state is not None:
                 subtitle = "Empty"
             group = groups.setdefault(key, {

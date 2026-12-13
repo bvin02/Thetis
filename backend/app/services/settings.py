@@ -15,6 +15,7 @@ def preset_list(cfg: dict) -> list[dict]:
 def settings_view(cfg: dict) -> dict:
     return {
         "show_doses": bool(cfg["show_doses"]),
+        "show_pathogen_patterns": bool(cfg["show_pathogen_patterns"]),
         "grid_square_um": float(cfg["grid_square_um"]),
         "chamber_depth_mm": float(cfg["chamber_depth_mm"]),
         "microscope_presets": preset_list(cfg),

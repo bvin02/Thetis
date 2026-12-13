@@ -122,7 +122,7 @@ def test_full_mode_numbers():
         assert fmt_survival(survival) == "65%"
         assert len(active) == 10 and len(world.tanks) == 12
         assert len(_pending(session)) == 7
-        assert summary_for(_briefs(world), world.alerts, world.now) == SUMMARY_FULL
+        assert summary_for(_briefs(world), world.alerts, world.now, world.cfg) == SUMMARY_FULL
         for tank_id, reason in REASONS_FULL.items():
             state = world.tanks[tank_id]
             text = reason_for(state.assessment, state.line_id, state.alert is not None, len(state.checks), world.cfg)

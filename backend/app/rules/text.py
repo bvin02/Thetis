@@ -138,6 +138,22 @@ PATTERN_NOUN = {
     "early_warning": "an early warning",
 }
 
+# Until a hatchery has seen the image pattern hold up against its own lab results, the "bacterial" pattern is described
+# by what was seen, with no pathogen named (setting `show_pathogen_patterns`)
+UNNAMED = {
+    "title": {"bacterial": "Dead larvae rising and guts emptying"},
+    "chip": {"bacterial": "Deaths rising"},
+    "noun": {"bacterial": "rising deaths with emptying guts"},
+}
+_TABLES = {"title": PATTERN_TITLE, "chip": PATTERN_CHIP, "noun": PATTERN_NOUN}
+
+
+def pattern_text(kind: str, pattern: str, cfg: Mapping | None) -> str:
+    """A pattern's title, chip or noun. Without a cfg that turns pathogen names on, no pathogen is named."""
+    if not (cfg or {}).get("show_pathogen_patterns") and pattern in UNNAMED[kind]:
+        return UNNAMED[kind][pattern]
+    return _TABLES[kind][pattern]
+
 FORECAST = {
     "ok": "No warning signs at the last check.",
     "watch": "An early warning sign. Re-check at the next drain.",
@@ -147,9 +163,9 @@ FORECAST = {
 }
 
 
-def title_for(a: Assessment) -> str:
+def title_for(a: Assessment, cfg: Mapping | None = None) -> str:
     if a.pattern:
-        return PATTERN_TITLE[a.pattern]
+        return pattern_text("title", a.pattern, cfg)
     if a.tank_kind == "setting":
         return "Setting"
     if a.stage == "Eyed":
@@ -161,12 +177,12 @@ def empty_title(tank_kind: str) -> str:
     return "Empty downweller" if tank_kind == "setting" else "Empty tank"
 
 
-def chip_for(pattern: str | None, line_id: str | None, line_alert_on: bool) -> str:
+def chip_for(pattern: str | None, line_id: str | None, line_alert_on: bool, cfg: Mapping | None = None) -> str:
     if pattern is None:
         return ""
     if pattern == "corrosive_early" and line_alert_on:
         return f"On line {line_number(line_id)}"
-    return PATTERN_CHIP[pattern]
+    return pattern_text("chip", pattern, cfg)
 
 
 # ---------------------------------------------------------------- reasons
@@ -354,7 +370,7 @@ def headline_for(tanks: Sequence[TankBrief]) -> str:
     return "All tanks tracking normally"
 
 
-def summary_for(tanks: Sequence[TankBrief], alerts: Mapping[str, LineAlert], now: datetime) -> str:
+def summary_for(tanks: Sequence[TankBrief], alerts: Mapping[str, LineAlert], now: datetime, cfg: Mapping | None = None) -> str:
     """The Floor's summary paragraph (SPEC §7.6)."""
     sentences: list[str] = []
     for line_id in sorted(alerts):
@@ -378,7 +394,7 @@ def summary_for(tanks: Sequence[TankBrief], alerts: Mapping[str, LineAlert], now
     for tank in tanks:
         if tank.level not in ("critical", "risk") or tank.line_id in alerts:
             continue
-        noun = PATTERN_NOUN.get(tank.pattern or "", "an early warning")
+        noun = pattern_text("noun", tank.pattern, cfg) if tank.pattern in PATTERN_NOUN else "an early warning"
         lead = "Separately, " if after_line_sentence and not separately_used else ""
         separately_used = True
         sentences.append(f"{lead}{tank.id} shows a pattern that matches {noun}.")

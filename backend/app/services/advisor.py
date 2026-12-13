@@ -427,7 +427,7 @@ def build_snapshot(session: Session) -> dict:
             "stocked": state.batch.stocked,
             "stage": assessment.stage if assessment else None,
             "level": LEVEL_LABEL[state.level],
-            "status_title": title_for(assessment) if assessment and state.latest else None,
+            "status_title": title_for(assessment, world.cfg) if assessment and state.latest else None,
             "live_est": _rounded(tank.live, 0),
             "density_per_l": _rounded(tank.density_per_l, 0),
             "avg_loss_pct_per_day_since_stocking": _rounded((batch_loss_per_day(tank, world.cfg) or 0) * 100, 1),

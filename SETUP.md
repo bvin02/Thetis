@@ -64,6 +64,7 @@ These hatchery settings can be read at `GET /api/settings` and changed with `PAT
 | `show_doses` | `false` | Buffer doses haven't been tried on real water. Until the hatchery has reviewed them, the buffer step names the product and says dose guidance is off. The example hatchery turns this on |
 | `grid_square_um` | `1000` | Side of one counting-grid square in µm (1 mm on a Sedgewick-Rafter) |
 | `chamber_depth_mm` | `1` | Depth of the counting chamber, for the volume in each photo |
+| `show_pathogen_patterns` | `false` | Photos can't tell a pathogen. Until the hatchery has checked the "dead rising, guts emptying" pattern against its own lab results, it is described by what was seen, with no pathogen named and no Vibrio plating step. The example hatchery turns this on |
 
 Microscope presets (µm per pixel for each objective and camera) are saved with `PUT /api/settings/presets/{name}`,
 or on New check: draw a scale on a photo with no grid, then click **Save as preset**. When no grid is in view, New
@@ -109,6 +110,48 @@ Date,Time,Tank,Temp (C),Sal,pH,Omega,DO (mg/L),NH3 (mg/L),By
   same file twice adds nothing.
 - Up to 5 MB and 20,000 rows a file. `fixtures/water/` has three made-up example logs to try.
 
+## Past runs and the good-versus-bad comparison
+**Runs** in the sidebar keeps one record per larval run: broodstock, algae fed, the water during the run, checks, lab
+results and how it went. A past season usually lives in a spreadsheet with one row per run; export it as CSV and import
+it the same way as a water log (preview, then **Import**, and **Undo** from Past imports). Imported runs are saved as
+finished. **Compare good and bad runs** then shows what the bad runs had in common.
+
+What the run sheet can look like (`fixtures/runs/example_past_season.csv` is a made-up season of 30 runs to try):
+```csv
+Run ID,Tank,Spawned,Brood source,Eggs stocked,Algae,Avg temp (C),Min pH,Outcome,Crash day,End date,Set count,Notes
+S26-04,T-05,"Mar 21, 2026",Hood Canal line B,1350000,Iso/Chaet calcitrans,25.3,7.96,dumped,5,3/26/2026,0,aeration failed
+S26-05,T11,3/28/26,Hood Canal line B,"1,200,000","Iso, Pav",24.9,7.81,good,,2026-04-18,287000,
+```
+
+- **Needed**: a spawn date, a tank and an outcome on every row. A row without one is skipped, with the reason.
+- **Columns** are matched by name: `Run`/`Batch`/`Lot`, `Tank`, `Spawn date`/`Spawned`, `End date`/`Closed`/`Dumped on`,
+  `Broodstock`/`Brood source`/`Origin`, `Stocked`/`Eggs`, `Set`/`Set count`/`Eyed`, `Outcome`/`Result`/`Status`,
+  `Crash day`, `Algae`/`Feed` (free text, kept as the run's algae) and `Notes`. Any other column is kept under its own
+  name: numbers such as `Avg temp (C)` or `Min pH` as numbers, words as text. Both are compared.
+- **Outcome words**: good, ok, set well, harvested count as good; poor, slow, low set as poor; crash, crashed, failed,
+  dumped, discarded as crashed. A close typo such as `crahsed` is read as the nearest word, with a note on that row.
+  Anything else skips the row. Counts can be written `1,200,000`, `1.2M` or `900k`.
+- **Dates** as the water log reads them. A crashed run with no end date ends on its crash day.
+- **Tanks** the sheet names that aren't set up are added as plain tanks, with no place on the floor plan, unless you
+  untick that option, which skips their rows. Undo removes them again if nothing else uses them.
+- **Duplicates**: a run with the same code, tank and spawn date as one already saved isn't saved again.
+
+What the comparison can say, and what it can't:
+- It splits finished runs into **good** and **bad** (poor or crashed), using the hatchery's own call, or how the run
+  ended when there's no call (crashed or discarded is bad; moved to setting or harvested is good).
+- For each number (larvae stocked, the sheet's own number columns, and the water during each run from the water log and
+  checks: mean and highest temperature, lowest pH, mean salinity, lowest Ω, mean oxygen) it shows how many runs had a
+  value in each group, the two medians, the difference, and an exact two-sided Mann-Whitney p-value. For each category
+  (broodstock, algae fed, spawn month, tank, seawater line, the sheet's text columns) it shows good and bad counts per
+  value and the share bad, with a permutation p-value from 10,000 shuffles with a fixed seed.
+- Factors are ranked by that p-value and worded as "differed" or "bad runs had". It never says what caused a crash:
+  something that differed may only travel with the cause, such as the time of year, and with many factors compared a
+  few will differ by chance. The page says how many.
+- With fewer than 5 good or 5 bad runs it still shows the numbers, but says there are too few runs to call any pattern.
+  A factor with a value on fewer than 3 runs in either group is marked "Too little data", never hidden.
+- Water factors need water readings during each run; an imported past season usually has none unless its water log is
+  imported too. A run that crashed early has fewer days in its averages than one that ran its course.
+
 ## What's in the repo
 | Path | What |
 |---|---|
@@ -123,6 +166,7 @@ Date,Time,Tank,Temp (C),Sal,pH,Omega,DO (mg/L),NH3 (mg/L),By
 | `tools/gen_slides.py` | Makes synthetic microscope photos with known answers |
 | `fixtures/slides/`, `fixtures/demo/` | Synthetic test photos plus their answer files |
 | `fixtures/water/` | Made-up example water logs (CSV) for tests and for trying the import |
+| `fixtures/runs/` | A made-up example past season of larval runs (CSV) for tests and for trying the run import |
 | `fixtures/real/j006/` | 30 real photos for tests only. **No license: never show or post them.** A copy is committed at the owner's request |
 | `fixtures/sources/` | Optional: where more real photos come from, their licenses, and a fetch script. Not needed |
 | `.claude/settings.json` | Stops Claude Code from reading `.env` |

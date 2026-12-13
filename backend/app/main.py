@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.convertors import PathConvertor, register_url_convertor
 
 from app import config, db
-from app.api import advisor, checks, claude, decisions, floor, photos, session, settings, setup, tanks, water
+from app.api import advisor, checks, claude, decisions, floor, photos, runs, session, settings, setup, tanks, water
 from app.services.uploads import clean_old_uploads
 
 
@@ -44,6 +44,7 @@ app.include_router(photos.router)
 app.include_router(setup.router)
 app.include_router(settings.router)
 app.include_router(water.router)
+app.include_router(runs.router)
 
 # Only photo folders are served. The database in the same data folder is not.
 config.photos_dir().mkdir(parents=True, exist_ok=True)
