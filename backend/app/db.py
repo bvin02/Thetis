@@ -34,6 +34,19 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("batch", "crash_day", "INTEGER"),
     ("batch", "extra", "JSON"),
     ("batch", "import_id", "INTEGER REFERENCES run_import (id)"),
+    ("batch", "feeding_stopped_day", "INTEGER"),
+    ("batch", "stalled_development", "BOOLEAN"),
+    ("batch", "stalled_day", "INTEGER"),
+    ("batch", "gutballs_seen", "BOOLEAN"),
+    ("batch", "gutballs_day", "INTEGER"),
+    ("algae_feed", "lipid_pct", "FLOAT"),
+    ("algae_feed", "protein_pct", "FLOAT"),
+    ("algae_feed", "carb_pct", "FLOAT"),
+    ("lab_result", "test_kind", "VARCHAR"),
+    ("lab_result", "count", "FLOAT"),
+    ("lab_result", "count_unit", "VARCHAR"),
+    ("lab_result", "count_bound", "VARCHAR"),
+    ("lab_result", "count_flag", "VARCHAR"),
 ]
 
 

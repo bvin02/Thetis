@@ -104,6 +104,10 @@ COMPARE_MIN_PER_GROUP = 3  # a factor needs a value on this many runs in each gr
 COMPARE_EXACT_MAX_RUNS = 300  # the exact test's counting grows with the square of the runs; past this, shuffle instead
 COMPARE_SHUFFLES = 10000
 COMPARE_SEED = 20261211  # fixed, so the same runs always give the same p-values
+# Conditions in the first day after spawning explain much of later survival, so the water then is compared on its own.
+# A record has a spawn date but no time, so the window starts at midnight.
+COMPARE_FIRST_HOURS = 24
+RUN_MAX_DAY = 120  # a crash or sign day past this is a typo: no larval run lasts that long
 ENGINE_VERSION = "cv-0.1"
 RULES_VERSION = "rules-0.1"
 

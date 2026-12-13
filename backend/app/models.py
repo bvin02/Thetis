@@ -85,6 +85,12 @@ class Batch(SQLModel, table=True):
     result: str | None = None  # good | poor | crashed: the hatchery's own call. None reads from outcome.
     crash_day: int | None = None  # days from spawn
     extra: dict | None = _json_field()  # other named columns from a run sheet, numbers or text
+    # Microscope signs as staff wrote them down, from the scope or the sheet, not from photos. None: not recorded.
+    feeding_stopped_day: int | None = None  # days from spawn
+    stalled_development: bool | None = None
+    stalled_day: int | None = None
+    gutballs_seen: bool | None = None
+    gutballs_day: int | None = None
     import_id: int | None = Field(default=None, foreign_key="run_import.id", index=True)
     is_example: bool = False
 
@@ -98,6 +104,10 @@ class AlgaeFeed(SQLModel, table=True):
     species_or_strain: str
     culture_batch: str | None = None
     amount: str | None = None  # number and unit as written, such as "40 L" or "80k cells/mL"
+    # Composition of the culture, from the algae room's own analysis (share of dry weight, 0–100)
+    lipid_pct: float | None = None
+    protein_pct: float | None = None
+    carb_pct: float | None = None
     note: str | None = None
     created_by: str | None = None
 
@@ -113,6 +123,12 @@ class LabResult(SQLModel, table=True):
     lab: str | None = None
     note: str | None = None
     created_by: str | None = None
+    # Read from test and result (rules/lab.py); result stays as written
+    test_kind: str | None = None  # vibrio | tcbs | total | other
+    count: float | None = None  # per mL for a volume count
+    count_unit: str | None = None
+    count_bound: str | None = None  # "<" or ">": the lab gave a limit
+    count_flag: str | None = None  # "tntc": too numerous to count
 
 
 class Check(SQLModel, table=True):

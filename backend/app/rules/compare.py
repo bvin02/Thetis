@@ -11,7 +11,7 @@ import statistics
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 import numpy as np
 
@@ -34,6 +34,21 @@ WATER_FACTORS: dict[str, tuple[str, str, str]] = {
     "water_mean_do_mgl": ("Mean oxygen mg/L", "do_mgl", "mean"),
 }
 WATER_DIGITS = {"temp_c": 1, "ph": 2, "salinity_ppt": 1, "omega_arag": 2, "do_mgl": 1}
+# The same water factors over the first hours after spawning: "water_mean_temp_c" -> "first_mean_temp_c"
+FIRST_FACTORS: dict[str, tuple[str, str]] = {
+    "first_" + key.removeprefix("water_"): (key, f"{label}, first {config.COMPARE_FIRST_HOURS} h")
+    for key, (label, _, _) in WATER_FACTORS.items()
+}
+
+# How factors are grouped on the page, in this order
+GROUPS: dict[str, str] = {
+    "record": "Run record",
+    "water": "Water, whole run",
+    "water_first": f"Water, first {config.COMPARE_FIRST_HOURS} h",
+    "lab": "Lab results",
+    "algae": "Algae quality",
+    "signs": "Microscope signs",
+}
 
 
 def result_of(result: str | None, outcome: str | None) -> str | None:
@@ -48,6 +63,18 @@ def result_of(result: str | None, outcome: str | None) -> str | None:
 
 def run_window(spawn_date: date, end_date: date) -> tuple[datetime, datetime]:
     return datetime.combine(spawn_date, time()), datetime.combine(end_date, time(23, 59, 59))
+
+
+def first_window(spawn_date: date) -> tuple[datetime, datetime]:
+    start = datetime.combine(spawn_date, time())
+    return start, start + timedelta(hours=config.COMPARE_FIRST_HOURS)
+
+
+def water_first(readings: Iterable[tuple[datetime, Mapping[str, float | None]]],
+                spawn_date: date) -> tuple[dict[str, float], int]:
+    """The water factors from readings in the first hours after spawning, under their first_ keys."""
+    found, count = water_during(readings, *first_window(spawn_date))
+    return {key: found[whole] for key, (whole, _) in FIRST_FACTORS.items() if whole in found}, count
 
 
 def water_during(readings: Iterable[tuple[datetime, Mapping[str, float | None]]], start: datetime,
@@ -80,8 +107,9 @@ class FactorInfo:
     key: str
     label: str
     kind: str  # number | category
-    source: str  # record | run sheet | water log
+    source: str  # record | run sheet | water log | lab results | algae fed
     digits: int = 1
+    group: str = "record"  # a key of GROUPS
 
 
 @dataclass(frozen=True)
